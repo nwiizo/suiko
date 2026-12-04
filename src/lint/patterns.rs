@@ -67,6 +67,12 @@ const FORBIDDEN_PHRASES: &[&str] = &[
     "について見ていく",
     "を探求する",
     "本記事では",
+    // nanaism/yomiyasu（MIT）の`meta_filler`から。前置きと、チャット応答の名残。
+    "正直に言うと",
+    "本音を言うと",
+    "避けたいのは",
+    "見落とされがち",
+    "ご質問ありがとうございます",
 ];
 
 /// 語彙の実測(suiko-eval vocab)用の読み取り専用アクセサ。
@@ -88,6 +94,11 @@ const WEAK_FORBIDDEN_PHRASES: &[&str] = &[
     "さて、",
     "のではないでしょうか",
     "本記事では",
+    // 人の随筆や語りにも出る前置き。
+    "正直に言うと",
+    "本音を言うと",
+    "避けたいのは",
+    "見落とされがち",
 ];
 
 const TRANSLATIONESE_PATTERNS: &[&str] = &[
@@ -100,7 +111,27 @@ const TRANSLATIONESE_PATTERNS: &[&str] = &[
     r"することによって",
     r"であることは間違いない",
     r"に他ならない",
+    r"に他なりません",
+    // nanaism/yomiyasu（MIT）の`translated_term`から。versionの「版」とregressionの「回帰」。
+    // 「日本語版を更新」「原点回帰を起こす」のような語の一部は`translationese_excluded`で外す。
+    r"版を(?:上げ|下げ|更新|戻)",
+    r"回帰(?:が|を)(?:出|発生|起こ|起き|生じ|防)",
 ];
+
+/// 語の一部としての「版」（日本語版、第2版）と、「原点回帰」「平均への回帰」などの定着した「回帰」。
+fn translationese_excluded(line: &str, start: usize, matched: &str) -> bool {
+    let before = line[..start].chars().next_back();
+    if matched.starts_with('版') {
+        return before.is_some_and(|ch| ch.is_alphanumeric() && !matches!(ch, 'ぁ'..='ゖ'));
+    }
+    if matched.starts_with("回帰") {
+        let head = &line[..start];
+        return ["原点", "への", "先祖", "平均"]
+            .iter()
+            .any(|word| head.ends_with(word));
+    }
+    false
+}
 
 const HYPE_EXPRESSIONS: &[&str] = &[
     "革命的",
@@ -114,7 +145,7 @@ const HYPE_EXPRESSIONS: &[&str] = &[
 ];
 
 /// 行内の一致範囲から、raw行の抜粋とspanを持つfindingを作る共通経路。
-fn spanned_line_finding(
+pub(super) fn spanned_line_finding(
     raw_lines: &[&str],
     line_no: usize,
     byte_start: usize,
@@ -311,7 +342,7 @@ pub(super) fn boilerplate_closing_findings(
         return Vec::new();
     };
     let closing =
-        Regex::new(r"^(?:いかがでしたでしょうか|ぜひ(?:参考に|活用|試)して(?:みて)?ください)$")
+        Regex::new(r"^(?:いかがでしたでしょうか|ぜひ(?:参考に|活用|試)して(?:みて)?ください|(?:この記事が|本記事が)?(?:少しでも)?(?:皆さんの|あなたの)?参考になれば幸いです)$")
             .expect("valid closing regex");
     if !closing.is_match(&last.text) || last.text != last.raw_text {
         return Vec::new();
@@ -342,6 +373,9 @@ pub(super) fn translationese_findings(masked: &str, raw: &str) -> Vec<Finding> {
     for (line_no, line) in numbered_lines(masked) {
         for (pattern, regex) in &patterns {
             for found in regex.find_iter(line) {
+                if translationese_excluded(line, found.start(), found.as_str()) {
+                    continue;
+                }
                 findings.push(spanned_line_finding(
                     &raw_lines,
                     line_no,

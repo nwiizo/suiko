@@ -4,11 +4,13 @@
 
 mod align;
 mod arguments;
+mod bindings;
 mod endings;
 mod modality;
 mod negation;
 mod protected;
 mod relations;
+mod scope;
 mod tone;
 mod units;
 mod values;
@@ -24,11 +26,13 @@ use self::arguments::{
     nominalization_added_findings, proper_noun_findings, recipient_added_findings,
     subject_added_findings,
 };
+use self::bindings::{role_swap_findings, value_swap_findings};
 use self::endings::ending_kind;
 use self::modality::{certainty_findings, condition_findings, frequency_findings};
 use self::negation::negation_findings;
 use self::protected::protected_findings;
 use self::relations::{causal_findings, choice_findings, contrast_findings, structure_findings};
+use self::scope::{deadline_findings, quantifier_findings};
 use self::tone::{
     addressee_findings, feeling_findings, promise_findings, register_findings, style_findings,
     tone_findings,
@@ -95,6 +99,7 @@ pub fn compare(before: &str, after: &str, morphology: &Morphology) -> Result<Dif
         numbers_before: numbers_in(&before_units),
         numbers_after: numbers_in(&after_units),
         text_before: before_units.iter().map(|unit| unit.text.as_str()).collect(),
+        text_after: after_units.iter().map(|unit| unit.text.as_str()).collect(),
     };
 
     let mut findings = Vec::new();
@@ -200,6 +205,7 @@ struct DocumentValues {
     numbers_before: BTreeSet<String>,
     numbers_after: BTreeSet<String>,
     text_before: String,
+    text_after: String,
 }
 
 fn numbers_in(units: &[Unit]) -> BTreeSet<String> {
@@ -279,6 +285,8 @@ fn analyze_region(
     certainty_findings(&kept_before, &kept_after, findings);
     frequency_findings(&kept_before, &kept_after, findings);
     condition_findings(&kept_before, &kept_after, findings);
+    quantifier_findings(&kept_before, &kept_after, document_values, findings);
+    deadline_findings(&kept_before, &kept_after, findings);
     identifier_findings(&kept_before, &kept_after, findings);
     quotation_findings(&kept_before, &kept_after, findings);
     citation_findings(&kept_before, &kept_after, findings);
@@ -444,6 +452,10 @@ fn pair_findings(
                     })
                     .map(|object| (subject.surface.clone(), object.surface.clone()))
             });
+        if swapped.is_none() {
+            role_swap_findings(b_unit, first_unit, findings);
+        }
+        value_swap_findings(b_unit, first_unit, findings);
         if let Some((subject, object)) = swapped {
             findings.push(finding(
                 "subject_object_swapped",

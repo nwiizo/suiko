@@ -877,3 +877,131 @@ fn proper_nouns_missing_from_the_original_are_warnings() {
     );
     assert!(!has(&found, "proper_noun_added"), "{found:?}");
 }
+
+#[test]
+fn twenty_four_hour_rewrites_keep_the_same_time() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        (
+            "受付は午後3時に始まります。\n",
+            "受付は15時に始まります。\n",
+        ),
+        ("点検は午前9時からです。\n", "点検は9時からです。\n"),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(!has(&found, "number_changed"), "{before} {found:?}");
+    }
+    let found = categories("受付は午後3時です。\n", "受付は16時です。\n", &morphology);
+    assert!(has(&found, "number_changed"), "{found:?}");
+}
+
+#[test]
+fn swapped_roles_and_values_are_warnings() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after, category) in [
+        (
+            "田中さんが佐藤さんに説明した。\n",
+            "佐藤さんが田中さんに説明した。\n",
+            "role_swapped",
+        ),
+        (
+            "部長が承認した案を課長が修正した。\n",
+            "課長が承認した案を部長が修正した。\n",
+            "role_swapped",
+        ),
+        (
+            "小学生は午後3時から、中学生は午後6時から入場します。\n",
+            "小学生は18時から、中学生は15時から入場します。\n",
+            "value_swapped",
+        ),
+        (
+            "Aプランは月額1000円で、Bプランは月額2000円です。\n",
+            "Aプランは月額2000円で、Bプランは月額1000円です。\n",
+            "value_swapped",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert_eq!(
+            severity_of(&found, category).as_deref(),
+            Some("warn"),
+            "{before} {found:?}"
+        );
+    }
+    // 語順だけを変えた文と、項目ごと並べ替えた文は、結び付きが変わっていない。
+    for (before, after) in [
+        (
+            "田中さんが佐藤さんに説明した。\n",
+            "佐藤さんに田中さんが説明した。\n",
+        ),
+        (
+            "Aプランは月額1000円で、Bプランは月額2000円です。\n",
+            "Bプランは月額2000円で、Aプランは月額1000円です。\n",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(
+            !has(&found, "role_swapped") && !has(&found, "value_swapped"),
+            "{before} {found:?}"
+        );
+    }
+}
+
+#[test]
+fn removed_scope_words_are_warnings() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after, category) in [
+        (
+            "参加者全員に資料を配ります。\n",
+            "参加者に資料を配ります。\n",
+            "quantifier_removed",
+        ),
+        (
+            "月末までに報告書を提出してください。\n",
+            "月末に報告書を提出してください。\n",
+            "deadline_removed",
+        ),
+        (
+            "受領後14日以内に返品してください。\n",
+            "受領後14日に返品してください。\n",
+            "deadline_removed",
+        ),
+        (
+            "電話かメールで連絡してください。\n",
+            "電話とメールで連絡してください。\n",
+            "choice_changed",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert_eq!(
+            severity_of(&found, category).as_deref(),
+            Some("warn"),
+            "{before} {found:?}"
+        );
+    }
+    for (before, after, category) in [
+        // 同じ集まりの言い換えと、期限を言い直した書き換え。
+        (
+            "書類は漏れなく確認します。\n",
+            "書類はすべて確認します。\n",
+            "quantifier_removed",
+        ),
+        (
+            "会議より前に資料を読んでください。\n",
+            "会議の前に資料を読んでください。\n",
+            "deadline_removed",
+        ),
+        (
+            "ファイルは5MB以内にしてください。\n",
+            "ファイルは5MBにしてください。\n",
+            "deadline_removed",
+        ),
+        (
+            "3か月ごとに見直します。\n",
+            "3か月ごとに確認します。\n",
+            "choice_changed",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(!has(&found, category), "{before} {found:?}");
+    }
+}

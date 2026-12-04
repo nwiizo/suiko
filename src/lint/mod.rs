@@ -29,6 +29,7 @@ mod revision_lexicon;
 mod sensory_roles;
 mod sensory_terms;
 mod sentence_endings;
+mod shapes;
 mod similes;
 mod technical_jargon;
 mod word_rules;
@@ -356,6 +357,10 @@ pub fn analyze_with_thresholds(
     findings.extend(patterns::instruction_residue_findings(&split, &raw_lines));
     findings.extend(patterns::forbidden_findings(&masked, raw));
     findings.extend(patterns::translationese_findings(&masked, raw));
+    findings.extend(shapes::sentence_shape_findings(&split, &raw_lines));
+    findings.extend(shapes::dash_findings(&masked, &raw_lines));
+    findings.extend(shapes::trailing_colon_findings(&masked, &raw_lines));
+    findings.extend(shapes::negation_repetition_findings(&split, &raw_lines));
     findings.extend(patterns::antithesis_findings(
         &masked,
         raw,
