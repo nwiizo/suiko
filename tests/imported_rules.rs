@@ -67,6 +67,8 @@ fn imported_shape_rules_keep_ordinary_forms() {
             "trailing_colon",
         ),
         ("## 手順：", "trailing_colon"),
+        ("出力の例：\n\n    3 passed", "trailing_colon"),
+        ("出力の例：\n\n\t3 passed", "trailing_colon"),
         (
             "魔法ではない。銀の弾丸ではない。万能ではない。",
             "negation_repetition",

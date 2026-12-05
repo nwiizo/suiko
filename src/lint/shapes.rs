@@ -280,13 +280,15 @@ pub(super) fn trailing_colon_findings(masked: &str, raw_lines: &[&str]) -> Vec<F
             .iter()
             .find(|next| !next.trim().is_empty());
         let leads_block = next.is_none_or(|next| {
+            // インデントしたコードは、行頭の空白を外す前に見る。
+            let indented_code = next.starts_with("    ") || next.starts_with('\t');
             let next = next.trim_start();
-            is_list_item(next)
+            indented_code
+                || is_list_item(next)
                 || next.starts_with("```")
                 || next.starts_with("~~~")
                 || next.starts_with('|')
                 || next.starts_with('>')
-                || next.starts_with("    ")
         });
         if leads_block {
             continue;
