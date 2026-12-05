@@ -66,7 +66,27 @@ fn without_period(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
+// 「午前・午後＋時」。24時制に直しただけの書き換えを、値の変化として数えない。
+static TWELVE_HOUR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(午前|午後)([0-9０-９]{1,2})時").expect("valid twelve-hour regex")
+});
+
+/// 「午後3時」を「15時」、「午前9時」を「9時」にそろえる。12時を超える値と読めない値はそのまま残す。
+fn twenty_four_hour(text: &str) -> std::borrow::Cow<'_, str> {
+    TWELVE_HOUR.replace_all(text, |captures: &regex::Captures| {
+        let hour = normalize_number(&captures[2]).parse::<u32>().ok();
+        match (&captures[1], hour) {
+            ("午後", Some(hour @ 1..=11)) => format!("{}時", hour + 12),
+            ("午前", Some(hour @ 0..=12)) => format!("{hour}時"),
+            ("午後", Some(12)) => "12時".to_owned(),
+            _ => captures[0].to_owned(),
+        }
+    })
+}
+
 pub(crate) fn numbers(text: &str) -> Vec<String> {
+    let text = twenty_four_hour(text);
+    let text = text.as_ref();
     let mut found = Vec::new();
     for found_match in NUMBER.find_iter(text) {
         let head = &text[..found_match.start()];

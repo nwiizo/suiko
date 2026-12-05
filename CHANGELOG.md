@@ -4,6 +4,16 @@ Suikoの公開リリースを記録する。日付はJSTで、各項目は実測
 
 ## [Unreleased]
 
+### yomiyasu 3.4.1とnatural-japaneseからの取り込み
+
+「取り込める機能は全て取り込む」方針で、[yomiyasu](https://github.com/nanaism/yomiyasu)（3.4.1、`3979c75`）と[natural-japanese](https://github.com/coji/natural-japanese)（`840bd40`）の検出のうち、Suikoにないものを実装した。コードは写していない。
+
+- `diff`: 新しい候補`role_swapped`（2つの名詞の役と掛かる述語だけが入れ替わった文。入れ子の主語を含む）、`value_swapped`（項目と値の結び付きだけが変わった文）、`quantifier_removed`（すべて・全員・一切・例外なくが文と文書の両方で減った）、`deadline_removed`（までに・以内・期限などが消えた）をwarnで足した。`choice_changed`は「電話かメール」→「電話とメール」も示す。`number_changed`は「午後3時」→「15時」を同じ値として扱う。
+- `lint`: 評価中の規則（確度low）として`bare_verb_chain`・`copy_comma_noun`・`dash_insertion`・`dash_list_ending`・`trailing_colon`・`negation_repetition`・`stock_expression`を足した。`forbidden_phrase`に「正直に言うと」「本音を言うと」「避けたいのは」「見落とされがち」（info）と「ご質問ありがとうございます」、`translationese`に「に他なりません」「版を上げる」「回帰が出る」、`boilerplate_closing`に「参考になれば幸いです」を足した。
+- 測定: yomiyasuの推敲前後48組で、新しいdiffの候補は0件で、既存の候補の件数は変わらなかった。suiko-evalの人間95文書で、既存の規則の既定の件数は変わらなかった（「多岐にわたる」「が求められている」は`revision_expression`を1→10文書に増やしたため、評価中の`stock_expression`へ分けた）。新しいlintの規則は生成180文書で0件、人間95文書で`trailing_colon` 8文書・`negation_repetition` 9文書・`stock_expression` 9文書・`dash_insertion` 2文書だった。
+
+互換性: JSONは追加だけ。既定の出力に評価中の規則が加わるため、件数と`--fail-on info`の終了結果は変わる。
+
 ## [0.4.3] - 2026-11-17
 
 全規則を既定で表示し、規則を7つの族に分けた版。公開時の説明は[リリースノート](docs/releases/v0.4.3.md)にまとめた。

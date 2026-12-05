@@ -111,7 +111,7 @@ Suikoの規則を、直すときに書き手が決めることで7つの族に�
 ## 取り込まないもの
 
 - 直し方を示さない語の一覧、AIらしさの点数、埋め込みモデル。
-- natural-japaneseの`negation_repetition`。生成文書に偏らず、推敲の候補として別に評価するまで足さない。`sentence_in_paren`は読解負荷の指さしとして、`wago_nominalization`の「調べ」「測り」は`renyo_noun`の語として、v0.4.2で入っている。
+- natural-japaneseの`negation_repetition`。生成文書に偏らず、推敲の候補として別に評価するまで足さない。`sentence_in_paren`は読解負荷の指さしとして、`wago_nominalization`の「調べ」「測り」は`renyo_noun`の語として、v0.4.2で入っている。（2026-12-05に方針を変え、評価中の規則として入れた。下の「取り込みの追加」を見る。）
 - 意味の族の決定的な規則の追加。語や動詞を足しても、次の生成文の破綻には広がらない。
 
 ## 実装結果（2026-11-15）
@@ -128,3 +128,18 @@ W0〜W7を実装した。値はsuiko-evalの[実行比較](https://github.com/nw
 | W5 | 生成文書の「土台」7件のうち6件（「オブジェクトストレージを土台にした構成」以外）。人間文書では3規則の新しい形の指摘が0件 |
 | W6 | Skill・README・参照文書・CHANGELOG・TODO・機能の対応状況を更新した |
 | W7 | 8規則にラベル付き標本85件を足した。外れたのは実物の「羅針盤」を述語にした反例1件 |
+
+## 取り込みの追加（2026-12-05）
+
+方針を「取り込める機能は全て取り込む」に変えた。生成文書に偏るかどうかでは入れるかを決めず、直し方と残す条件を書ける性質は評価中の規則（確度low）として入れ、既定の確度へ上げるかは標本と測定で後から決める。既存の規則の既定の件数を変える取り込みは、別の評価中の規則に分ける。
+
+| 取り込んだ性質 | 元 | Suikoの族と規則 |
+|---|---|---|
+| 主語も目的語もない動詞の並び、キャッチコピーの型 | yomiyasu `bare_verb_chain`・`copy_comma_noun` | 意味。`bare_verb_chain`・`copy_comma_noun`（評価中） |
+| ダッシュの挿入と列挙の閉じ、行末のコロン | yomiyasu `dash_insertion`・`dash_list_ending`・`trailing_colon` | 区切り。同名の規則（評価中）。一覧への導入は`predicate_colon_lead`が見る |
+| 先回りの打ち消し | natural-japanese `negation_repetition` | 型。`negation_repetition`（評価中） |
+| 「多岐にわたる」「が求められている」 | yomiyasu `ai_phrase`（3.2.0） | 語。`stock_expression`（評価中）。`revision_expression`に入れると人間文書で1→10文書に増えたため分けた |
+| 前置き・チャットの名残・直訳語 | yomiyasu `meta_filler`・`translated_term` | 語。`forbidden_phrase`・`translationese`・`boilerplate_closing`の語を足した |
+| 役と値の入れ替わり、全部の語・期限の語の消失、「AかB」→「AとB」、24時制 | yomiyasu diffの3.2.0〜3.4.1 | 照合。`diff`の`role_swapped`・`value_swapped`・`quantifier_removed`・`deadline_removed`、`choice_changed`と`number_changed`の拡張 |
+
+入れていないもの: 文書の種類ごとの規則（`slide_comma`、`--doc-type`の13種類）は、`--genre`に対応する種類がないため入れていない。保証・誓いの相手と中身の比べと、条件の句にある語が文書から消えた候補も未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。

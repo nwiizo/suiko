@@ -160,8 +160,80 @@ fn choice_scope(unit: &Unit) -> (bool, bool) {
     (has(ONE_OF_WORDS), has(ALL_OF_WORDS))
 }
 
+// 名詞を「か・または」でつないだ、どれか一つの言い方（電話かメール）。
+// 「何か」「3か月」「か否か」と、問いの「か」（有効か確認する）は数えない。
+static ONE_OF_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"([一-龥ァ-ヴーA-Za-z0-9０-９]{1,15})、?",
+        r"(または|又は|もしくは|若しくは|あるいは|或いは|か)",
+        r"、?([一-龥ァ-ヴーA-Za-z0-9０-９]{1,15})",
+    ))
+    .expect("valid one-of regex")
+});
+const QUESTION_KA_NEXT: &[char] = &[
+    '所', '月', '国', '条', '年', '日', '否', '確', '判', '検', '調', '評', '決', '点', '見', '試',
+    '迷', '問', '尋', '分', '明', '心', '不', '気',
+];
+// 後の文にあれば、どれか一つか全部かを言い直したとみなす語。
+const CHOICE_RESTATED: &[&str] = &[
+    "または",
+    "又は",
+    "もしくは",
+    "あるいは",
+    "いずれ",
+    "どちら",
+    "どれ",
+    "両方",
+    "すべて",
+    "全て",
+    "全部",
+    "ともに",
+    "共に",
+    "から選",
+    "の中から",
+    "のうち",
+];
+
+/// 「電話かメール」が「電話とメール」になった書き換え。どちらか一つでよい条件が、両方の条件に読める。
+fn one_of_joined(before: &Unit, after: &Unit) -> Option<String> {
+    if CHOICE_RESTATED.iter().any(|word| after.text.contains(word)) {
+        return None;
+    }
+    ONE_OF_PAIR
+        .captures_iter(&before.text)
+        .find_map(|captures| {
+            let (left, word, right) = (&captures[1], &captures[2], &captures[3]);
+            if word == "か" {
+                let excluded_left = left.chars().next_back().is_some_and(|ch| {
+                    ch.is_ascii_digit() || "何誰数幾一二三四五六七八九十".contains(ch)
+                });
+                let excluded_right = right
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| QUESTION_KA_NEXT.contains(&ch));
+                if excluded_left || excluded_right {
+                    return None;
+                }
+            }
+            let tail = left
+                .chars()
+                .rev()
+                .take(2)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<String>();
+            let head = right.chars().take(2).collect::<String>();
+            ["と", "および", "及び"]
+                .iter()
+                .any(|join| after.text.contains(&format!("{tail}{join}{head}")))
+                .then(|| format!("{left}{word}{right}"))
+        })
+}
+
 /// 「AまたはBのどちらか」が「AとBの両方」になった（逆も）文を示す。片側に両方の言い方がある文は比べない。
 pub(super) fn choice_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
+    let joined;
     let direction = match (choice_scope(before), choice_scope(after)) {
         ((true, false), (false, true)) => {
             "どれか一つを選ぶ言い方が、全部を求める言い方になりました"
@@ -169,7 +241,15 @@ pub(super) fn choice_findings(before: &Unit, after: &Unit, findings: &mut Vec<Di
         ((false, true), (true, false)) => {
             "全部を求める言い方が、どれか一つを選ぶ言い方になりました"
         }
-        _ => return,
+        _ => match one_of_joined(before, after) {
+            Some(phrase) => {
+                joined = format!(
+                    "どれか一つを選ぶ言い方（「{phrase}」）が、「と」で並べた全部の言い方になりました"
+                );
+                joined.as_str()
+            }
+            None => return,
+        },
     };
     findings.push(finding(
         "choice_changed",

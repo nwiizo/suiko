@@ -51,6 +51,7 @@
 | 段落内の文体混在 | 評価中（確度low、v0.4.3から既定で表示）。techの`paragraph_register_mixture`が段落内の少数の異なる文末を示す。エッセイへ適用しない |
 | 同じ文末の反復 | 実装済み（v0.4.3）。`repeated_sentence_ending`が同じ段落の同じ文末（です・ます・である・だ等）の3文以上の連続を、3文目の文末で示す。過去の「た」・「ません」・「のだ」は数えず、それ以外の形の連続は評価中の`repeated_sentence_mode`が扱う |
 | 「AではなくB」の対比 | 実装済み（v0.4.3）。`negated_contrast`が箇所ごとに示し、`antithesis_repetition`は文書全体の要約にする。状態の変化・譲歩・付け足し・二重否定・部分否定は除く |
+| yomiyasu・natural-japaneseの残りの性質 | 評価中（確度low、未リリース）。`bare_verb_chain`・`copy_comma_noun`・`dash_insertion`・`dash_list_ending`・`trailing_colon`・`negation_repetition`・`stock_expression`。`diff`は`role_swapped`・`value_swapped`・`quantifier_removed`・`deadline_removed`を示し、「AかB」→「AとB」と24時制の書き換えを扱う。文書の種類ごとの規則（`slide_comma`）は未実装 |
 | 評価を担う「重要なのは」 | 実装済み。「以下の点です」等の空の予告はwarn、中身のある評価はinfo。出現だけで削除を促さない |
 
 ## 書式と読みやすさ

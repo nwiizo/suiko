@@ -44,6 +44,17 @@ and endings inside closing brackets, the 「AではなくB、Cでもある」 ex
 the 「〜的には」 connective. The detection is Suiko's own morphological
 implementation; no code is copied.
 
+The next release reimplements further ideas from yomiyasu 3.4.1 (`3979c75`)
+without copying code. From `scripts/yomiyasu_lint.py`: the conditions of
+`bare_verb_chain`, `copy_comma_noun` (including its word lists of modifiers
+and nouns to skip), `trailing_colon`, `dash_insertion`, and `dash_list_ending`;
+the 「版」 and 「回帰」 entries of `translated_term`; several `meta_filler` phrases;
+and the 「多岐にわたる」「が求められている」 forms of `ai_phrase` (as
+`stock_expression`). From `scripts/yomiyasu_diff.py`: the comparisons of
+quantifier and deadline words (`quantifier`, `deadline`), the 「AかB」→「AとB」
+choice change, the 24-hour time normalization, and the role and value swaps of
+the nested-subject and topic checks (`role_swapped`, `value_swapped`).
+
 ```text
 MIT License
 
@@ -156,7 +167,9 @@ Later, at commit `840bd400cbcb64c8b64d492a144da54fc05776c5`, three detection
 ideas were reimplemented in Rust (no code copied): the parenthesized-sentence
 pattern of `sentence_in_paren`, the 「調べ」「測り」 entries of
 `wago_nominalization` (added to `renyo_noun`), and the comparison of
-`scripts/newfacts.py` (added to `diff` as `proper_noun_added`).
+`scripts/newfacts.py` (added to `diff` as `proper_noun_added`). The next
+release also reimplements the condition of `negation_repetition` (sentences
+ending in negation, four or more per document) from the same commit.
 
 ## Aozora Bunko evaluation texts (via natural-japanese)
 
