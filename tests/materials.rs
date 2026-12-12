@@ -55,6 +55,16 @@ fn negated_improvement_is_not_evidence_for_a_positive_claim() {
 }
 
 #[test]
+fn revision_clock_values_are_compared_as_a_single_value() {
+    let morphology = Morphology::new().unwrap();
+    let source = "受付は午後3時半です。";
+    assert!(categories(source, "受付は15:30です。", &morphology).is_empty());
+    assert!(categories("受付は15:30です。", source, &morphology).is_empty());
+    let found = categories(source, "受付は午前3時半です。", &morphology);
+    assert_eq!(found, ["material_value_unmatched"]);
+}
+
+#[test]
 fn values_keep_sign_magnitude_units_and_numeric_formatting() {
     let morphology = Morphology::new().unwrap();
     for (source, target) in [

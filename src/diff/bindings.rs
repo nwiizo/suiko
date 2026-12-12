@@ -21,7 +21,7 @@ fn role_particle(token: &Morpheme) -> Option<&'static str> {
         // 主題の「は」と主語の「が」は、書き換えで行き来しやすいので同じ役とみなす。
         ("が", "格助詞") | ("は", "係助詞") => Some("が"),
         ("を", "格助詞") => Some("を"),
-        ("に", "格助詞") => Some("に"),
+        ("に" | "へ", "格助詞") => Some("に"),
         _ => None,
     }
 }
@@ -34,7 +34,10 @@ fn is_predicate(tokens: &[Morpheme], index: usize) -> bool {
         && tokens
             .get(index + 1)
             .is_some_and(|next| next.dictionary_form() == "する");
-    (matches!(token.pos(0), "動詞" | "形容詞") && token.pos(1) != "非自立可能") || suru_noun
+    // 「歩くのを見た」の「見る」は非自立可能でも、目的語を取る本動詞。
+    let takes_object = index > 0 && tokens[index - 1].surface == "を";
+    (matches!(token.pos(0), "動詞" | "形容詞") && (token.pos(1) != "非自立可能" || takes_object))
+        || suru_noun
 }
 
 /// 助詞のあとで最初に現れる述語の辞書形。
@@ -62,15 +65,15 @@ fn subject_predicate(tokens: &[Morpheme]) -> Option<String> {
     None
 }
 
-fn noun_head(tokens: &[Morpheme]) -> Option<&Morpheme> {
-    let head = tokens
+fn noun_head(tokens: &[Morpheme]) -> Option<usize> {
+    let index = tokens
         .iter()
-        .rev()
-        .find(|token| !matches!(token.pos(0), "接尾辞" | "補助記号"))?;
+        .rposition(|token| !matches!(token.pos(0), "接尾辞" | "補助記号"))?;
+    let head = &tokens[index];
     (head.pos(0) == "名詞"
         && !matches!(head.pos(1), "数詞")
         && !crate::lint::FORMAL_NOUNS.contains(&head.surface.as_str()))
-    .then_some(head)
+    .then_some(index)
 }
 
 /// 名詞ごとの役。同じ名詞が2回以上出る文は、どの役か決められないので外す。
@@ -88,10 +91,22 @@ fn roles(tokens: &[Morpheme]) -> BTreeMap<String, (String, Role)> {
         let (Some(head), Some(predicate)) = (noun_head(&tokens[..index]), predicate) else {
             continue;
         };
+        // 「開発チーム」と「運用チーム」が末尾の「チーム」だけで同一にならないようにする。
+        let prefix = tokens[..head]
+            .iter()
+            .rev()
+            .take_while(|part| matches!(part.pos(0), "名詞" | "接頭辞"))
+            .count();
+        let phrase = &tokens[head - prefix..=head];
+        let form = phrase.iter().map(Morpheme::normalized).collect::<String>();
+        let surface = phrase
+            .iter()
+            .map(|part| part.surface.as_str())
+            .collect::<String>();
         found
-            .entry(head.normalized().to_owned())
+            .entry(form)
             .or_default()
-            .push((head.surface.clone(), (particle, predicate)));
+            .push((surface, (particle, predicate)));
     }
     found
         .into_iter()
@@ -103,6 +118,26 @@ fn roles(tokens: &[Morpheme]) -> BTreeMap<String, (String, Role)> {
 /// 「部長が承認した案を課長が修正した」→「課長が承認した案を部長が修正した」のように、
 /// 2つの名詞の役（助詞と掛かる述語）だけが入れ替わった文。
 pub(super) fn role_swap_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
+    // 受身や使役への変更では「が」「に」と実際の動作主の対応が変わり得る。
+    let voice = |unit: &Unit| {
+        let mut verbs = 0;
+        let mut markers = Vec::new();
+        for token in &unit.tokens {
+            match (token.pos(0), token.dictionary_form()) {
+                ("動詞", _) => verbs += 1,
+                ("助動詞", "れる" | "られる") => markers.push((verbs, "受身・可能")),
+                ("助動詞", "せる" | "させる") => markers.push((verbs, "使役")),
+                _ => {}
+            }
+        }
+        markers
+    };
+    if !crate::markup::quotation_ranges(&before.text).is_empty()
+        || !crate::markup::quotation_ranges(&after.text).is_empty()
+        || voice(before) != voice(after)
+    {
+        return;
+    }
     let (before_roles, after_roles) = (roles(&before.tokens), roles(&after.tokens));
     let shared = before_roles
         .keys()

@@ -101,21 +101,52 @@ const WEAK_FORBIDDEN_PHRASES: &[&str] = &[
     "見落とされがち",
 ];
 
-const TRANSLATIONESE_PATTERNS: &[&str] = &[
-    r"することができ(る|ます|た)",
-    r"することが可能(です|だ|になる)",
-    r"と言えるだろう",
-    r"という点で",
-    r"という観点(から|で)",
-    r"にとって(重要|不可欠)",
-    r"することによって",
-    r"であることは間違いない",
-    r"に他ならない",
-    r"に他なりません",
-    // nanaism/yomiyasu（MIT）の`translated_term`から。versionの「版」とregressionの「回帰」。
-    // 「日本語版を更新」「原点回帰を起こす」のような語の一部は`translationese_excluded`で外す。
-    r"版を(?:上げ|下げ|更新|戻)",
-    r"回帰(?:が|を)(?:出|発生|起こ|起き|生じ|防)",
+const TRANSLATIONESE_PATTERNS: &[(&str, &str)] = &[
+    (
+        r"することができ(る|ます|た)",
+        "できることを短く書けるか確認してください。実現できた喜びや機会を表すなら残せます。",
+    ),
+    (
+        r"することが可能(です|だ|になる)",
+        "動詞の可能形で表せるか確認してください。可能になる条件や時期は残してください。",
+    ),
+    (
+        r"と言えるだろう",
+        "推量が重なっています。根拠に見合う慎重さを保ったまま一度で表せるか確認してください。",
+    ),
+    (
+        r"という点で",
+        "何を比較・評価しているか確認してください。比較の基準を区別するために必要なら残せます。",
+    ),
+    (
+        r"という観点(から|で)",
+        "何を基準に判断したかを直接書けるか確認してください。ほかの観点との区別は残してください。",
+    ),
+    (
+        r"にとって(重要|不可欠)",
+        "誰にとって何が重要か、前後から分かるか確認してください。立場によって評価が違うなら対象を残してください。",
+    ),
+    (
+        r"することによって",
+        "手段と結果を読み分けられるか確認してください。短くすると因果関係が曖昧になる場合は残せます。",
+    ),
+    (
+        r"であることは間違いない",
+        "断定の強さを保って短く書けるか確認してください。疑いを明示的に退ける場合は残せます。",
+    ),
+    (
+        r"に他な(?:らない|りません)",
+        "ほかの可能性を退ける意味が必要か確認してください。対象を一つに限る主張なら残せます。",
+    ),
+    // nanaism/yomiyasu（MIT）の`translated_term`から。語の一部は`translationese_excluded`で外す。
+    (
+        r"版を(?:上げ|下げ|更新|戻)",
+        "ソフトウェアならどのバージョンへ変更するか確認してください。出版物の版や製品の正式名称なら残せます。",
+    ),
+    (
+        r"回帰(?:が|を)(?:出|発生|起こ|起き|生じ|防)",
+        "以前はできた操作ができなくなったのか確認してください。分野の用語として「回帰」が通じる場合は残せます。",
+    ),
 ];
 
 /// 語の一部としての「版」（日本語版、第2版）と、「原点回帰」「平均への回帰」などの定着した「回帰」。
@@ -362,16 +393,16 @@ pub(super) fn translationese_findings(masked: &str, raw: &str) -> Vec<Finding> {
     let raw_lines = raw.split('\n').collect::<Vec<_>>();
     let patterns = TRANSLATIONESE_PATTERNS
         .iter()
-        .map(|pattern| {
+        .map(|&(pattern, detail)| {
             (
-                *pattern,
+                detail,
                 Regex::new(pattern).expect("valid translationese regex"),
             )
         })
         .collect::<Vec<_>>();
     let mut findings = Vec::new();
     for (line_no, line) in numbered_lines(masked) {
-        for (pattern, regex) in &patterns {
+        for (detail, regex) in &patterns {
             for found in regex.find_iter(line) {
                 if translationese_excluded(line, found.start(), found.as_str()) {
                     continue;
@@ -383,7 +414,7 @@ pub(super) fn translationese_findings(masked: &str, raw: &str) -> Vec<Finding> {
                     found.end(),
                     "translationese",
                     "info",
-                    format!("翻訳調パターン: /{pattern}/ に一致"),
+                    format!("「{}」という表現があります。{detail}", found.as_str()),
                 ));
             }
         }
