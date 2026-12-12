@@ -94,68 +94,145 @@ const ADVERB: &str =
     "とても|非常に|大変|たいへん|すごく|かなり|十分に?|抜群に|格段に|より|さらに|一段と";
 const TAIL: &str = "です|でした|だ|だった|である|でございます|ですね|ですよ";
 
-/// 英語の言い回しを一語ずつ写した句。（名前, 正規表現, この語が同じ文にあれば文字どおりの意味とみる）
+/// 固定表現ごとの読み直す観点、対象の形、文字どおりの意味を示す手掛かり。
 static CALQUES: LazyLock<Vec<(&str, Regex, Option<Regex>)>> = LazyLock::new(|| {
     [
         (
-            "足すものがない",
+            "何を追加する余地がないのか",
             r"足すもの(?:が|は|も)(?:ない|ありません|なかった|ありませんでした|何もない)",
             None,
         ),
-        ("価値を足す", r"価値を足", None),
-        ("意味をなす", r"意味を(?:なす|成す|なし|成し)", None),
-        ("ステップを取る", r"ステップを取", None),
-        ("違いを作る", r"違いを作", None),
+        ("同じ画面を見ているのか、認識が一致しているのか", r"同じページ(?:の上)?に(?:い|立|そろ|揃)", None),
+        ("何をもって一連の作業が完了するのか", r"ループを閉じ", None),
+        ("誰に何を共有するのか", r"ループに(?:入れ|入っ|加え)", None),
         (
-            "手を伸ばす",
-            r"(?:部|課|室|チーム|担当者?|窓口|サポート|事務局|私たち|弊社|当社|我々)(?:まで|に|へ)(?:お?気軽に)?手を伸ば",
-            None,
-        ),
-        ("同じページにいる", r"同じページ(?:の上)?に(?:い|立|そろ|揃)", None),
-        // 「水を試しに沸かす」の「試しに」は試行の副詞で、動詞「試す」ではない。
-        ("水を試す", r"水を試(?:す|し[てたま]|さ|そ|せ)", None),
-        ("ループを閉じる", r"ループを閉じ", None),
-        ("ループに入れる", r"ループに(?:入れ|入っ|加え)", None),
-        (
-            "駆動される",
+            "何を基に誰が決めるのか",
             r"(?:データ|数字|数値|指標|顧客|ユーザー|利用者|テスト|仕様)に駆動され",
             None,
         ),
         (
-            "配達する",
+            "誰にどんな成果を届けるのか",
             r"(?:数字|数値|結果|成果|価値|売上|利益|成長|体験)を配達",
             None,
         ),
         (
-            "大きな絵",
+            "どの範囲の全体像を指すのか",
             r"大きな絵(?:を|が|で|の中)",
             Some(r"描|画家|美術|展示|額|飾"),
         ),
-        ("インパクトを持つ", r"インパクトを持", None),
-        ("決定を作る", r"決定を作", None),
-        ("質問を持つ", r"質問を持[っちつ]", None),
-        ("真剣に取る", r"真剣に取[るりっら]", None),
-        ("目を保つ", r"目を保", None),
+        ("何をどう受け止めるのか", r"真剣に取[るりっら]", None),
         (
-            "テーブルに置く",
+            "誰にどの案を提示するのか",
             r"(?:案|提案|選択肢|アイデア|条件|議題)を[^。]{0,6}テーブルに(?:置|載せ|乗せ|出)",
             None,
         ),
         (
-            "テーブルにある",
+            "どの案がまだ検討の対象なのか",
             r"(?:案|選択肢|提案|議題|条件)(?:は|が|も|だけが|こそ)、?[^。]{0,20}?テーブル(?:の上)?に(?:あ[るり]|載って|乗って)",
             None,
         ),
         (
-            "次のレベルに",
+            "何がどの程度まで改善するのか",
             r"次のレベルに(?:引き上げ|持っていく|押し上げ|連れて)",
             None,
         ),
     ]
     .into_iter()
-    .map(|(name, pattern, literal)| (name, regex(pattern), literal.map(regex)))
+    .map(|(question, pattern, literal)| (question, regex(pattern), literal.map(regex)))
     .collect()
 });
+
+/// 「質問を持ち帰る」「目を保護する」など、動詞の先頭だけが一致する例を除く。
+/// 句の途中には副詞一語か「慎重に」のような形だけを許し、別の節へは進まない。
+fn verb_calque(sentence: &TokenizedSentence) -> Option<(std::ops::Range<usize>, &'static str)> {
+    let tokens = &sentence.tokens;
+    for (i, noun) in tokens.iter().enumerate() {
+        if noun.pos(0) != "名詞" {
+            continue;
+        }
+        let mut start = noun.byte_start;
+        let (verb, question) = match noun.surface.as_str() {
+            "価値" => ("足す", "誰にどんな利点があるか"),
+            "ステップ" => ("取る", "具体的にどの手順を踏むのか"),
+            "違い" => ("作る", "何がどう変わるのか"),
+            "水" => ("試す", "実際に水を試すのか、何かを試行するのか"),
+            "インパクト" => ("持つ", "何にどんな影響があるのか"),
+            "決定" => ("作る", "誰が何を決めるのか"),
+            "質問" => ("持つ", "質問があるのか、誰かに尋ねるのか"),
+            "目" => ("保つ", "何を見続けるのか"),
+            "意味" => ("なす", "意味が通じるのか、意義があるのか"),
+            "手" => {
+                let Some(recipient) = contact_start(&tokens[..i]) else {
+                    continue;
+                };
+                start = recipient;
+                ("伸ばす", "誰にどんな連絡をするのか")
+            }
+            _ => continue,
+        };
+        let [particle, rest @ ..] = &tokens[i + 1..] else {
+            continue;
+        };
+        if particle.pos(1) != "格助詞" || particle.surface != "を" {
+            continue;
+        }
+        let rest = match rest {
+            [adverb, tail @ ..] if adverb.pos(0) == "副詞" => tail,
+            [adj, ni, tail @ ..]
+                if ni.surface == "に" && (adj.pos(0) == "形状詞" || adj.pos(2) == "形状詞可能") =>
+            {
+                tail
+            }
+            _ => rest,
+        };
+        let [predicate, tail @ ..] = rest else {
+            continue;
+        };
+        if predicate.pos(0) != "動詞"
+            || !(predicate.dictionary_form() == verb
+                || verb == "なす" && predicate.dictionary_form() == "成す")
+            || tail.first().is_some_and(|t| t.pos(0) == "動詞")
+            || in_quote(sentence, start, predicate.byte_end)
+        {
+            continue;
+        }
+        if verb == "なす"
+            && tail
+                .iter()
+                .take_while(|t| matches!(t.pos(0), "助動詞" | "動詞") || t.surface == "て")
+                .any(|t| matches!(t.dictionary_form(), "ない" | "ぬ" | "ず"))
+        {
+            continue;
+        }
+        return Some((start..predicate.byte_end, question));
+    }
+    None
+}
+
+/// 「全部」「内部」の末尾を部署の「部」とみなさない。
+fn contact_start(tokens: &[crate::morphology::Morpheme]) -> Option<usize> {
+    let tokens = match tokens {
+        [before @ .., adj, ni] if adj.surface == "気軽" && ni.surface == "に" => match before {
+            [rest @ .., prefix] if prefix.surface == "お" => rest,
+            _ => before,
+        },
+        _ => tokens,
+    };
+    let (case, nouns) = tokens.split_last()?;
+    if !matches!(case.surface.as_str(), "に" | "へ" | "まで") {
+        return None;
+    }
+    let (head, rest) = nouns.split_last()?;
+    match head.surface.as_str() {
+        "部" | "課" | "室" => rest
+            .last()
+            .filter(|t| t.pos(0) == "名詞")
+            .map(|t| t.byte_start),
+        "営業部" | "総務部" | "人事部" | "チーム" | "担当" | "担当者" | "窓口" | "サポート"
+        | "事務局" | "私たち" | "弊社" | "当社" | "我々" => Some(head.byte_start),
+        _ => None,
+    }
+}
 
 static SHORT_CONCESSION: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(?:もちろん|勿論)、[^。！？!?、「」『』]{1,10}$"));
@@ -427,27 +504,27 @@ pub(super) fn sentence_findings(
             ));
         }
 
-        for (name, pattern, literal) in CALQUES.iter() {
-            if literal
-                .as_ref()
-                .is_some_and(|literal| literal.is_match(body))
-            {
-                continue;
-            }
-            if let Some(found) = pattern
-                .find_iter(body)
-                .find(|found| !in_quote(sentence, found.start(), found.end()))
-            {
-                findings.push(sentence.info_finding(
-                    raw_lines,
-                    found.range(),
-                    "calque_phrase",
-                    format!(
-                        "「{name}」は英語の言い回しを一語ずつ写した句です。日本語で、誰が何をどうするかを書けるか確認してください。"
-                    ),
-                ));
-                break;
-            }
+        let calque = verb_calque(sentence).or_else(|| {
+            CALQUES
+                .iter()
+                .find_map(|&(question, ref pattern, ref literal)| {
+                    if literal
+                        .as_ref()
+                        .is_some_and(|literal| literal.is_match(body))
+                    {
+                        return None;
+                    }
+                    pattern
+                        .find_iter(body)
+                        .find(|found| !in_quote(sentence, found.start(), found.end()))
+                        .map(|found| (found.range(), question))
+                })
+        });
+        if let Some((range, question)) = calque {
+            findings.push(sentence.info_finding(
+                raw_lines, range, "calque_phrase",
+                format!("直訳調に読める言い回しです。{question}、前後の文で分かるか確認してください。文字どおりの意味や分野で定着した用法なら残せます。"),
+            ));
         }
 
         if matches!(sentence.end_mark, Some('。' | '！' | '!'))

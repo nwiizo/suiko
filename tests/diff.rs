@@ -246,6 +246,110 @@ fn rewrites_that_keep_values_and_polarity_are_not_reported() {
 }
 
 #[test]
+fn revision_recipient_swap_requires_an_active_communication_in_both_drafts() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        (
+            "担当者が管理者に結果を報告した。",
+            "管理者が担当者に結果を報告した。",
+        ),
+        (
+            "開発チームは運用チームへ資料を送る。",
+            "運用チームが開発チームに資料を送る。",
+        ),
+        (
+            "田中さんが鈴木さんに伝えます。",
+            "鈴木さんが田中さんに伝えます。",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert_eq!(
+            severity_of(&found, "role_swapped").as_deref(),
+            Some("warn"),
+            "{before} -> {after}: {found:?}"
+        );
+        assert!(!has(&found, "recipient_added"));
+    }
+    for (before, after) in [
+        ("担当者が管理者に連絡した。", "管理者へ担当者が連絡した。"),
+        ("担当者が管理者に伝えた。", "管理者が担当者に伝えられた。"),
+        ("担当者が管理者に報告した。", "管理者が担当者に報告させた。"),
+        ("担当者が管理者に報告した。", "管理者が担当者に依頼した。"),
+        (
+            "担当者が管理者に報告した。",
+            "管理者が担当者を呼んで報告した。",
+        ),
+        ("`担当者が管理者に伝える`", "`管理者が担当者に伝える`"),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(
+            !has(&found, "role_swapped"),
+            "{before} -> {after}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn revision_nested_subjects_follow_their_predicates_across_word_order_changes() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        (
+            "部長が新人が会議で発言することをやめさせた。",
+            "部長が会議で発言することを新人がやめさせた。",
+        ),
+        ("医師は患者が歩くのを見た。", "患者は医師が歩くのを見た。"),
+        (
+            "子供が帰ったことを母親が確認した。",
+            "母親が帰ったことを子供が確認した。",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert_eq!(
+            severity_of(&found, "role_swapped").as_deref(),
+            Some("warn"),
+            "{before} -> {after}: {found:?}"
+        );
+        assert!(!has(&found, "subject_object_swapped"));
+    }
+    for (before, after) in [
+        (
+            "部長が新人が会議で発言することをやめさせた。",
+            "新人が会議で発言することを部長がやめさせた。",
+        ),
+        (
+            "新人が発言したことを確認した。",
+            "部長は新人が発言したことを確認した。",
+        ),
+        (
+            "部長が話すことと新人が聞くことを決めた。",
+            "新人が聞くことと部長が話すことを決めた。",
+        ),
+        (
+            "医師が患者が歩くのを見た。",
+            "医師が歩くのを患者が見られた。",
+        ),
+        (
+            "部長が来たことを新人が伝えた。",
+            "新人が伝えたことを部長が聞いた。",
+        ),
+        (
+            "医師は患者が歩くのを見た。",
+            "患者は医師が歩かせるのを見た。",
+        ),
+        (
+            "「部長が新人が話すのを見た」",
+            "「新人が部長が話すのを見た」",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(
+            !has(&found, "role_swapped"),
+            "{before} -> {after}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn swapped_subject_and_object_are_reported() {
     let morphology = Morphology::new().unwrap();
     let found = categories(
@@ -729,6 +833,112 @@ fn an_added_guarantee_is_a_warning_and_polite_promises_stay_info() {
         Some("info"),
         "{found:?}"
     );
+}
+
+#[test]
+fn revision_clock_values_distinguish_meridiem_minutes_and_duration() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        ("開場は午前9時です。", "開場は午後9時です。"),
+        ("受付は午後3時半です。", "受付は15時です。"),
+        ("受付は午後3時です。", "受付は3時です。"),
+        ("開始は午前12時です。", "開始は午後12時です。"),
+        ("締切は15時30分です。", "締切は15時31分です。"),
+        ("締切は09時05分です。", "締切は09:06です。"),
+        ("受付は15時以降です。", "受付は15時です。"),
+        ("作業は3時間です。", "作業は3時です。"),
+        ("縮尺は1:100です。", "縮尺は1:101です。"),
+        (
+            "受付は午後3時、定員は30人です。",
+            "受付は15時、定員は31人です。",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert_eq!(
+            severity_of(&found, "number_changed").as_deref(),
+            Some("warn"),
+            "{before} -> {after}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn revision_clock_values_agree_in_twelve_and_twenty_four_hour_notation() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        ("受付は午後3時30分です。", "受付は15時30分です。"),
+        ("受付は午後 ３ 時半です。", "受付は１５：３０です。"),
+        ("受付は午後3時半です。", "受付は１５　時　３０　分です。"),
+        ("受付は15 時 半です。", "受付は15時30分です。"),
+        ("開場は午前9時です。", "開場は09:00です。"),
+        ("受付は09時05分です。", "受付は09:05です。"),
+        ("開場は10時5分です。", "開場は10:05です。"),
+        ("解散は11時00分です。", "解散は11:00です。"),
+        ("受付は午前０９時０５分です。", "受付は9時5分です。"),
+        ("締切は09時05分以降です。", "締切は9:05以降です。"),
+        ("開場は午後0時です。", "開場は12時です。"),
+        (
+            "開場は午後3時、閉場は午後6時です。",
+            "閉場は18時、開場は15時です。",
+        ),
+        ("作業は3時間30分です。", "作業は３時間３０分です。"),
+    ] {
+        for (left, right) in [(before, after), (after, before)] {
+            let found = categories(left, right, &morphology);
+            assert!(
+                !has(&found, "number_changed"),
+                "{left} -> {right}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn revision_table_clocks_warn_only_for_changed_times() {
+    let morphology = Morphology::new().unwrap();
+    let table = |time: &str| format!("| 催し | 時刻 |\n|---|---|\n|受付|{time}|\n");
+    let before = table("午後3時半");
+    for (time, severity) in [("15:30", "info"), ("午前3時半", "warn")] {
+        let found = categories(&before, &table(time), &morphology);
+        assert_eq!(
+            severity_of(&found, "table_changed").as_deref(),
+            Some(severity),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn revision_clock_assignments_survive_value_deduplication() {
+    let morphology = Morphology::new().unwrap();
+    for (before, after) in [
+        (
+            "集合は午前8時、解散は午後8時です。",
+            "集合は午後8時、解散は午前8時です。",
+        ),
+        ("集合は午後3時。解散は午後6時。", "集合は18時。解散は15時。"),
+        (
+            "集合は9時です。解散は15時です。",
+            "集合は15時です。解散は15時です。",
+        ),
+    ] {
+        let report = diff::compare(before, after, &morphology).unwrap();
+        let changes = report
+            .findings
+            .iter()
+            .filter(|f| matches!(f.category.as_str(), "number_changed" | "value_swapped"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            changes.len(),
+            1,
+            "{before} -> {after}: {:?}",
+            report.findings
+        );
+        assert_eq!(changes[0].severity, "warn");
+        if changes[0].category == "value_swapped" {
+            assert!(changes[0].detail.contains("集合"), "{}", changes[0].detail);
+        }
+    }
 }
 
 #[test]
