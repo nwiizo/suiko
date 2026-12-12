@@ -100,17 +100,103 @@ fn phrases(units: &[&Unit], words: &[&str]) -> Vec<String> {
     found
 }
 
+/// `index`の語のすぐあとが打ち消しの「ではない」「でない」「じゃない」か（必須ではありません）。
+fn negated_nominal(tokens: &[Morpheme], index: usize) -> bool {
+    let rest = &tokens[index + 1..];
+    let Some(copula) = rest.first() else {
+        return false;
+    };
+    if !matches!(copula.surface.as_str(), "で" | "じゃ") {
+        return false;
+    }
+    rest[1..]
+        .iter()
+        .skip_while(|token| token.surface == "は")
+        .take(3)
+        .any(|token| {
+            matches!(token.dictionary_form(), "ない" | "無い" | "ぬ" | "ず")
+                || token.surface == "なく"
+        })
+}
+
 fn certainty_words(units: &[&Unit]) -> Vec<String> {
     let mut found = phrases(units, WEAKENERS);
-    found.extend(phrases(units, STRENGTHENERS));
+    // 「必須ではありません」の「必須」は強める語ではない。義務の強さの変化として別に見る。
+    for unit in units {
+        for start in 0..unit.tokens.len() {
+            for word in STRENGTHENERS {
+                if phrase_at(&unit.tokens, start, word)
+                    && !(*word == "必須" && negated_nominal(&unit.tokens, start))
+                {
+                    found.push((*word).to_owned());
+                }
+            }
+        }
+    }
     // 「おそらく〜だろう」のように重ねても、1文の推量は1つと数える。
+    // 「いただけますでしょうか」の「でしょう」は丁寧な問いで、推量ではない。
     found.extend(
         units
             .iter()
-            .filter(|unit| HEDGES.iter().any(|hedge| unit.text.contains(hedge)))
+            .filter(|unit| {
+                let text = unit.text.replace("ますでしょうか", "");
+                HEDGES.iter().any(|hedge| text.contains(hedge))
+            })
             .map(|_| HEDGE.to_owned()),
     );
     found
+}
+
+// 義務の強さ。必須ではない・任意（しなくてもよい）と、不要（しなくてよい、する必要がない）。
+const OPTIONAL: &str = "任意（必須ではない）";
+const UNNEEDED: &str = "不要";
+
+fn obligation_level(unit: &Unit) -> Option<&'static str> {
+    let tokens = &unit.tokens;
+    let mut level = None;
+    for (index, token) in tokens.iter().enumerate() {
+        let next = tokens.get(index + 1);
+        let found = match token.normalized() {
+            "必須" if negated_nominal(tokens, index) => Some(OPTIONAL),
+            "必要" if negated_nominal(tokens, index) => Some(UNNEEDED),
+            "任意" => Some(OPTIONAL),
+            "不要" => Some(UNNEEDED),
+            // 「必要はありません」「必要がない」
+            "必要"
+                if next.is_some_and(|next| matches!(next.surface.as_str(), "は" | "が"))
+                    && tokens[index + 2..].iter().take(3).any(|token| {
+                        matches!(token.dictionary_form(), "ない" | "無い" | "ぬ" | "ず")
+                    }) =>
+            {
+                Some(UNNEEDED)
+            }
+            _ => None,
+        };
+        if found.is_some() {
+            level = found;
+        }
+    }
+    level
+}
+
+/// 「必須ではありません」→「不要です」のように、しなくてもよいことと、しなくてよい（する必要がない）ことが
+/// 入れ替わった文。義務と依頼・任意の行き来は文末の働きの変化（sentence_function_changed）が示す。
+pub(super) fn obligation_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
+    let (Some(old), Some(new)) = (obligation_level(before), obligation_level(after)) else {
+        return;
+    };
+    if old == new {
+        return;
+    }
+    findings.push(finding(
+        "obligation_changed",
+        "warn",
+        &[before],
+        &[after],
+        format!(
+            "義務の強さが「{old}」から「{new}」に変わりました。してもしなくてもよいのか、する必要がないのかが原文と同じか確認してください。"
+        ),
+    ));
 }
 
 pub(super) fn certainty_findings(
@@ -249,6 +335,33 @@ fn condition_markers(tokens: &[Morpheme]) -> [Vec<String>; 3] {
         let advice = surface == "と"
             && next
                 .is_some_and(|token| matches!(token.dictionary_form(), "よい" | "いい" | "良い"));
+        // 「ご提出いただけますと幸いです」「ご確認いただけましたら幸いです」は依頼の結びで、条件ではない。
+        let wish = next.is_some_and(|token| {
+            matches!(
+                token.normalized(),
+                "幸い" | "嬉しい" | "幸甚" | "助かる" | "有り難い"
+            ) || token.surface == "大変"
+        });
+        // 「雨の場合は」のように名詞＋「の」に続く「場合」「際」「とき」も条件の句。
+        // 「多くの場合」「その場合」は条件を立てないので数えない。
+        let after_noun_phrase = previous
+            .is_some_and(|token| token.surface == "の" && token.pos(1) == "格助詞")
+            && index.checked_sub(2).is_some_and(|before| {
+                let noun = &tokens[before];
+                noun.pos(0) == "名詞"
+                    && !matches!(
+                        noun.surface.as_str(),
+                        "多く"
+                            | "大抵"
+                            | "ほとんど"
+                            | "殆ど"
+                            | "大半"
+                            | "大部分"
+                            | "一部"
+                            | "通常"
+                            | "最悪"
+                    )
+            });
         let is_conditional = match token.pos(0) {
             "助詞" => {
                 // 「なければならない」「なくてはいけない」の「ば」は義務の型で、条件ではない。
@@ -261,11 +374,13 @@ fn condition_markers(tokens: &[Morpheme]) -> [Vec<String>; 3] {
                     && after_predicate
                     && !advice
                     && !obligation
+                    && !wish
             }
-            "助動詞" => matches!(surface, "たら" | "だら" | "なら" | "ならば" | "れば"),
+            "助動詞" => matches!(surface, "たら" | "だら" | "なら" | "ならば" | "れば") && !wish,
             "名詞" => {
                 (matches!(surface, "場合" | "とき" | "際" | "限り" | "かぎり") && after_predicate)
                     || (surface == "時" && after_predicate)
+                    || (matches!(surface, "場合" | "際") && after_noun_phrase)
             }
             _ => false,
         };

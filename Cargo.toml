@@ -1,6 +1,6 @@
 [package]
 name = "suiko"
-version = "0.4.3"
+version = "0.4.4"
 default-run = "suiko"
 edition = "2024"
 rust-version = "1.97"
@@ -29,6 +29,7 @@ exclude = ["crates/suiko-sudachi"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
+globset = "0.4"
 pdf-extract = "0.12"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"

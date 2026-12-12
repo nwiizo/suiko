@@ -53,7 +53,7 @@ enum Command {
     /// 表現・反復・読解負荷を確認し、読み直す行と理由を示す
     Lint(LintArgs),
     /// 見出し・段落の先頭文・箇条書きで説明の順序を見直す
-    Outline(FileArgs),
+    Outline(OutlineArgs),
     /// 専門用語の初出説明と、複数ファイルの表記揺れを確認する
     Terms(TermsArgs),
     /// 一般名詞複合語、表記・レジスターの揺れを読み取り専用で監査する
@@ -91,14 +91,80 @@ impl Genre {
     }
 }
 
+/// 文書の種類。値と規則の対応は`lint::DOC_TYPES`と`lint::apply_doc_type`。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+enum DocType {
+    /// PR説明
+    Pr,
+    /// 技術記事
+    Article,
+    /// 障害報告
+    Incident,
+    /// 提案書
+    Proposal,
+    /// 議事録
+    Minutes,
+    /// マニュアル
+    Manual,
+    /// スライド
+    Slides,
+    /// エッセイ・小説
+    Essay,
+    /// 公用文・規程・契約書・仕様書
+    Formal,
+    /// 紹介記事・宣伝文
+    Promo,
+    /// メール・チャット
+    Mail,
+    /// 論文・研究レポート
+    Paper,
+    /// 台詞・脚本
+    Script,
+}
+
+impl DocType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pr => "pr",
+            Self::Article => "article",
+            Self::Incident => "incident",
+            Self::Proposal => "proposal",
+            Self::Minutes => "minutes",
+            Self::Manual => "manual",
+            Self::Slides => "slides",
+            Self::Essay => "essay",
+            Self::Formal => "formal",
+            Self::Promo => "promo",
+            Self::Mail => "mail",
+            Self::Paper => "paper",
+            Self::Script => "script",
+        }
+    }
+}
+
+/// `--genre`（CLIか設定）がなければ、文書の種類のジャンルの閾値を使う。明示した`--genre`が優先。
+fn resolved_genre(genre: Option<Genre>, doc_type: Option<DocType>) -> Option<&'static str> {
+    genre
+        .map(Genre::as_str)
+        .or_else(|| doc_type.and_then(|doc_type| crate::lint::doc_type_genre(doc_type.as_str())))
+}
+
 #[derive(Debug, Args)]
-struct FileArgs {
+struct OutlineArgs {
     /// 対象の Markdown/テキストファイル。複数指定可。- で標準入力
     #[arg(required = true)]
     files: Vec<String>,
     /// 機械可読な JSON で出力する
     #[arg(long)]
     json: bool,
+    /// 段落に番号と行番号を付けた確認用の表を出す（見出し・箇条書きの1項目・表の1行・空行で区切った地の文）
+    #[arg(long)]
+    paragraphs: bool,
+    /// 段落の表に確認を書き込んだファイル（または「番号: 確認」の行）を照らし、確認が空の段落、
+    /// 文書にない番号、行が変わった段落を示す。どれかがあれば終了コード2。ファイルは1つだけ
+    #[arg(long, value_name = "REVIEW", requires = "paragraphs")]
+    review: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -112,6 +178,9 @@ struct TermsArgs {
     /// 複数ファイルの用語を集計し、表記揺れを一覧化する（ファイルは書き換えない）
     #[arg(long)]
     audit: bool,
+    /// 仕組みを場所にたとえた名詞（依存先・受け口）と、機械の処理に当てた動きの動詞（APIを叩く）の候補を一覧にする。誤検出を含み、直すかは読む側が決める
+    #[arg(long, conflicts_with = "audit")]
+    calques: bool,
 }
 
 #[derive(Debug, Args)]
@@ -153,10 +222,14 @@ struct AcademicArgs {
 
 #[derive(Debug, Args)]
 struct DiffArgs {
-    /// 改稿前の Markdown/テキストファイル。- で標準入力（片方だけ）
+    /// 改稿前の Markdown/テキストファイル。- で標準入力（片方だけ）。--rev では比較するファイル（1つだけ）
     before: String,
     /// 改稿後の Markdown/テキストファイル。- で標準入力（片方だけ）
-    after: String,
+    #[arg(required_unless_present = "rev")]
+    after: Option<String>,
+    /// Gitの版（ブランチ・タグ・HEAD~1など）にあるファイルを改稿前、作業ツリーのファイルを改稿後として比べる
+    #[arg(long, value_name = "REV", conflicts_with = "after")]
+    rev: Option<String>,
     /// 機械可読な JSON で出力する
     #[arg(long)]
     json: bool,
@@ -201,6 +274,13 @@ struct TermsOutput<'a> {
     file: &'a str,
     #[serde(flatten)]
     report: &'a terms::TermsReport,
+}
+
+#[derive(Serialize)]
+struct CalquesOutput<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<&'a str>,
+    calques: &'a [crate::lint::Calque],
 }
 
 #[derive(Serialize)]
@@ -288,6 +368,9 @@ fn read_input(file: &str) -> Result<String, Error> {
 #[derive(Serialize)]
 struct DiffInput<'a> {
     file: &'a str,
+    /// `--rev`で読んだ版のコミットID。作業ツリーのファイルでは出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
     sha256: String,
 }
 
@@ -357,6 +440,62 @@ fn print_outline_human(file: &str, report: &outline::OutlineReport) {
     println!("見出し総数: {}", report.heading_stats.total_headings);
 }
 
+fn print_paragraphs_human(file: &str, paragraphs: &[outline::Paragraph]) {
+    println!("=== paragraphs: {file} ===");
+    println!(
+        "段落 {}件。番号の順に一度ずつ読み、確認した結果を表に書き込んでください。Suikoは判断しません。\n",
+        paragraphs.len()
+    );
+    println!("| 番号 | 行 | 種類 | 本文 | 確認 |");
+    println!("|---|---|---|---|---|");
+    for paragraph in paragraphs {
+        let lines = paragraph.lines_label();
+        let kind = match paragraph.kind {
+            "heading" => "見出し",
+            "list_item" => "箇条書き",
+            "table_row" => "表",
+            _ => "段落",
+        };
+        let text = paragraph.table_text();
+        println!("| {} | {lines} | {kind} | {text} |  |", paragraph.number);
+    }
+}
+
+fn print_review_coverage_human(file: &str, review: &str, coverage: &outline::ReviewCoverage) {
+    let numbers = |numbers: &[usize]| {
+        numbers
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("=== paragraphs review: {file} ← {review} ===");
+    println!(
+        "段落 {}件のうち、確認を書いた段落 {}件。確認の中身が正しいかはSuikoは判断しません。",
+        coverage.paragraphs, coverage.reviewed
+    );
+    if !coverage.missing.is_empty() {
+        println!("確認が空の段落: {}", numbers(&coverage.missing));
+    }
+    if !coverage.unknown.is_empty() {
+        println!("今の文書にない番号: {}", numbers(&coverage.unknown));
+    }
+    for changed in &coverage.changed {
+        println!(
+            "行か本文が変わった段落: {}（確認 L{} / 今 L{}）",
+            changed.number, changed.review_lines, changed.lines
+        );
+    }
+    if !coverage.changed.is_empty() || !coverage.unknown.is_empty() {
+        println!(
+            "確認のあとに文書が変わった可能性があります。outline --paragraphs で表を作り直し、変わった段落を読み直してください。"
+        );
+    }
+    if coverage.complete() {
+        println!("すべての段落に確認があります。");
+    }
+}
+
 fn print_terms_human(file: &str, report: &terms::TermsReport) {
     println!("=== terms: {file} ===");
     println!(
@@ -379,6 +518,26 @@ fn print_terms_human(file: &str, report: &terms::TermsReport) {
             }
         );
         println!("    近傍: {}\n", term.context);
+    }
+}
+
+fn print_calques_human(file: &str, calques: &[crate::lint::Calque]) {
+    println!("=== calques: {file} ===");
+    println!(
+        "語の形から挙げた候補です（誤検出を含みます）。1件ずつ「この語は読み手の分野で決まった呼び名か」「この動詞だけで何が起きるかが分かるか」を確かめ、決まった呼び名でない・何が起きるか分からないものだけを直してください。\n"
+    );
+    if calques.is_empty() {
+        println!("(候補なし)");
+        return;
+    }
+    for calque in calques {
+        let kind = if calque.kind == "place" {
+            "場所の名詞"
+        } else {
+            "動詞"
+        };
+        println!("L{} [{kind}] {}", calque.line, calque.word);
+        println!("    文: {}\n", calque.sentence);
     }
 }
 
@@ -424,31 +583,57 @@ fn execute(cli: Cli) -> Result<ExitCode, Error> {
         Command::Meaning(args) => return meaning::execute(args),
         Command::Lint(args) => return lint_command::execute(args),
         Command::Diff(args) => {
-            if args.before == "-" && args.after == "-" {
+            // --rev: 指定した版のファイルが変更前、作業ツリーの同じファイルが変更後。
+            let (after_file, revision) = match (&args.rev, &args.after) {
+                (Some(rev), _) => {
+                    if args.before == "-" {
+                        return Err(Error::InvalidArguments(
+                            "--rev には標準入力（-）ではなく作業ツリーのファイルを指定してください"
+                                .to_owned(),
+                        ));
+                    }
+                    (
+                        args.before.as_str(),
+                        Some((rev, batch::file_at_revision(rev, Path::new(&args.before))?)),
+                    )
+                }
+                (None, Some(after)) => (after.as_str(), None),
+                (None, None) => unreachable!("clapが--revのないときに変更後を必須にする"),
+            };
+            if args.before == "-" && after_file == "-" {
                 return Err(Error::InvalidArguments(
                     "標準入力（-）は変更前と変更後の片方だけに指定できます".to_owned(),
                 ));
             }
             let morphology = Morphology::new()?;
-            let before = read_input(&args.before)?;
-            let after = read_input(&args.after)?;
+            let (before_label, before, commit) = match revision {
+                Some((rev, file)) => (
+                    format!("{rev}:{}", args.before),
+                    file.text,
+                    Some(file.commit),
+                ),
+                None => (args.before.clone(), read_input(&args.before)?, None),
+            };
+            let after = read_input(after_file)?;
             let report = diff::compare(&before, &after, &morphology)?;
             if args.json {
                 let output = DiffOutput {
                     suiko_version: env!("CARGO_PKG_VERSION"),
                     before: DiffInput {
                         file: &args.before,
+                        revision: commit,
                         sha256: diff::sha256_hex(&before),
                     },
                     after: DiffInput {
-                        file: &args.after,
+                        file: after_file,
+                        revision: None,
                         sha256: diff::sha256_hex(&after),
                     },
                     report: &report,
                 };
                 println!("{}", serde_json::to_string_pretty(&output)?);
             } else {
-                print_diff_human(&args.before, &args.after, &report);
+                print_diff_human(&before_label, after_file, &report);
             }
             let failed = args.fail_on.is_some_and(|threshold| {
                 report
@@ -461,6 +646,58 @@ fn execute(cli: Cli) -> Result<ExitCode, Error> {
             } else {
                 ExitCode::SUCCESS
             });
+        }
+        Command::Outline(args) if args.review.is_some() => {
+            let [file] = args.files.as_slice() else {
+                return Err(Error::InvalidArguments(
+                    "--review は対象のファイルを1つだけ指定してください".into(),
+                ));
+            };
+            validate_inputs(&args.files)?;
+            let review_path = args.review.as_deref().unwrap_or_default();
+            let coverage = outline::review_coverage(
+                &outline::paragraphs(&read_input(file)?),
+                &read_input(review_path)?,
+            );
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&coverage)?);
+            } else {
+                print_review_coverage_human(file, review_path, &coverage);
+            }
+            return Ok(if coverage.complete() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            });
+        }
+        Command::Outline(args) if args.paragraphs => {
+            validate_inputs(&args.files)?;
+            let mut reports = Vec::new();
+            for file in &args.files {
+                reports.push((file, outline::paragraphs(&read_input(file)?)));
+            }
+            if args.json {
+                if let [(_, paragraphs)] = reports.as_slice() {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "paragraphs": paragraphs })
+                        )?
+                    );
+                } else {
+                    let output = reports
+                        .iter()
+                        .map(|(file, paragraphs)| {
+                            serde_json::json!({ "file": file, "paragraphs": paragraphs })
+                        })
+                        .collect::<Vec<_>>();
+                    println!("{}", serde_json::to_string_pretty(&output)?);
+                }
+            } else {
+                for (file, paragraphs) in reports {
+                    print_paragraphs_human(file, &paragraphs);
+                }
+            }
         }
         Command::Outline(args) => {
             validate_inputs(&args.files)?;
@@ -505,6 +742,32 @@ fn execute(cli: Cli) -> Result<ExitCode, Error> {
                     );
                 } else {
                     print_terms_audit_human(&report);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if args.calques {
+                let mut reports = Vec::new();
+                for file in &args.files {
+                    let text = read_input(file)?;
+                    reports.push((file, crate::lint::calque_candidates(&text, &morphology)?));
+                }
+                if args.json {
+                    let output = reports
+                        .iter()
+                        .map(|(file, calques)| CalquesOutput {
+                            file: (reports.len() > 1).then_some(file.as_str()),
+                            calques,
+                        })
+                        .collect::<Vec<_>>();
+                    if let [single] = output.as_slice() {
+                        println!("{}", serde_json::to_string_pretty(single)?);
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&output)?);
+                    }
+                } else {
+                    for (file, calques) in reports {
+                        print_calques_human(file, &calques);
+                    }
                 }
                 return Ok(ExitCode::SUCCESS);
             }

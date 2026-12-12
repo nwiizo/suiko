@@ -1,7 +1,7 @@
 //! `suiko lint`: 引数、出力の形（人が読む表示・JSON・GitHubの注釈・SARIF）、baselineとの比較。
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
@@ -13,8 +13,13 @@ use crate::morphology::Morphology;
 use crate::{Error, lint, read_source};
 
 use super::batch::{SummaryFormat, tsv};
-use super::config::{apply_reading_load_config, configured_lint, load_config};
-use super::{ALL_RULES, FailOn, Genre, note_experimental_flag, read_input, validate_inputs};
+use super::config::{
+    Suppressed, apply_reading_load_config, configured_lint, file_settings, load_config,
+};
+use super::{
+    ALL_RULES, DocType, FailOn, Genre, note_experimental_flag, read_input, resolved_genre,
+    validate_inputs,
+};
 
 #[derive(Debug, Args)]
 pub(super) struct LintArgs {
@@ -30,6 +35,9 @@ pub(super) struct LintArgs {
     /// ジャンル別の校正済み閾値を適用する。一部の構造検査は --genre essay が必要
     #[arg(long, value_enum)]
     genre: Option<Genre>,
+    /// 文書の種類。その種類で普通の書き方を指摘する規則を外し、--genre を省けば種類のジャンルの閾値を使う
+    #[arg(long, value_enum)]
+    doc_type: Option<DocType>,
     /// 互換のため受け付ける（v0.4.3から全規則を既定で表示する）
     #[arg(long)]
     experimental: bool,
@@ -49,7 +57,8 @@ pub(super) struct LintArgs {
     /// sarif: エディタやコードスキャンが読めるSARIF 2.1.0）
     #[arg(long, value_enum, conflicts_with = "json")]
     format: Option<OutputFormat>,
-    /// 指定した設定ファイルを使用する（自動検出より優先）
+    /// 指定した設定ファイルを使用する（自動検出より優先）。[[paths]] の glob は、指定したファイルのパスを
+    /// この設定ファイルのディレクトリからの相対パスに直して照らす。--doc-type・--genre は [[paths]] より優先する
     #[arg(long, value_name = "PATH", conflicts_with = "no_config")]
     config: Option<PathBuf>,
     /// カレントディレクトリの .suiko.toml を読み込まない
@@ -84,9 +93,18 @@ fn finding_outputs(findings: &[Finding]) -> Vec<FindingOutput<'_>> {
         .collect()
 }
 
+/// lint --jsonの`stats`。ライブラリの集計に、設定で外した件数を足す（外したときだけ）。
+#[derive(Serialize)]
+struct StatsOutput<'a, T> {
+    #[serde(flatten)]
+    stats: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed_by_config: Option<&'a Suppressed>,
+}
+
 #[derive(Serialize)]
 struct ReadingLoadOutput<'a> {
-    stats: &'a lint::ReadingLoadStats,
+    stats: StatsOutput<'a, lint::ReadingLoadStats>,
     findings: Vec<FindingOutput<'a>>,
 }
 
@@ -94,7 +112,7 @@ struct ReadingLoadOutput<'a> {
 struct LintOutput<'a> {
     file: &'a str,
     suiko_version: &'static str,
-    stats: &'a LintStats,
+    stats: StatsOutput<'a, LintStats>,
     /// まず直す候補。重大度と規則の確度で並べた上位数件。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     first_fixes: Vec<lint::FirstFix>,
@@ -108,8 +126,11 @@ struct LintOutput<'a> {
 pub(super) struct LintRun {
     pub(super) file: String,
     pub(super) report: lint::LintReport,
+    /// `.suiko.toml`で外した指摘の件数。1件も外していなければ`None`。
+    pub(super) suppressed: Option<Suppressed>,
     pub(super) baseline: Option<lint::BaselineReport>,
     pub(super) reading_load: Option<lint::ReadingLoadReport>,
+    pub(super) reading_load_suppressed: Option<Suppressed>,
 }
 
 /// --baseline のJSONを、単一record(object)または複数record(array)として展開する。
@@ -135,6 +156,7 @@ fn ensure_baseline_compatible(
     record: &serde_json::Value,
     file: &str,
     genre: Option<&str>,
+    doc_type: Option<DocType>,
     experimental: bool,
 ) -> Result<(), Error> {
     if let Some(version) = record
@@ -155,6 +177,17 @@ fn ensure_baseline_compatible(
             "--baseline のgenreが現在と一致しません: {file} (baseline={}, current={})",
             baseline_genre.unwrap_or("なし"),
             genre.unwrap_or("なし")
+        )));
+    }
+    let baseline_doc_type = record
+        .pointer("/stats/doc_type")
+        .and_then(serde_json::Value::as_str);
+    let doc_type = doc_type.map(DocType::as_str);
+    if baseline_doc_type != doc_type {
+        return Err(Error::InvalidArguments(format!(
+            "--baseline のdoc_typeが現在と一致しません: {file} (baseline={}, current={})",
+            baseline_doc_type.unwrap_or("なし"),
+            doc_type.unwrap_or("なし")
         )));
     }
     let baseline_experimental = record
@@ -294,11 +327,65 @@ fn print_lint_github(run: &LintRun) {
     }
 }
 
+/// 文書の種類を指定したときの1行（「文書の種類: スライド（slides）。種類に合わせて外した指摘 2件（…）。」）。
+fn doc_type_line(stats: &LintStats) -> Option<String> {
+    let doc_type = stats.doc_type.as_deref()?;
+    let mut line = format!(
+        "文書の種類: {}（{doc_type}）。",
+        lint::doc_type_label(doc_type).unwrap_or(doc_type)
+    );
+    let skipped = stats
+        .skipped_by_doc_type
+        .as_ref()
+        .filter(|skipped| !skipped.is_empty());
+    if let Some(skipped) = skipped {
+        line.push_str(&format!(
+            "種類に合わせて外した指摘 {}件（{}）。",
+            skipped.values().sum::<usize>(),
+            skipped
+                .iter()
+                .map(|(rule, count)| format!("{rule} {count}件"))
+                .collect::<Vec<_>>()
+                .join("、")
+        ));
+    } else {
+        line.push_str("この種類で外す規則はありません。");
+    }
+    Some(line)
+}
+
+/// 設定で外した指摘の1行（「設定で外した指摘 3件（disabled_rules: kanji_run 2件、allow: forbidden_phrase 1件）」）。
+fn suppressed_line(suppressed: &Suppressed) -> String {
+    let groups = [
+        ("disabled_rules", &suppressed.disabled_rules),
+        ("allow", &suppressed.allow),
+    ]
+    .into_iter()
+    .filter(|(_, counts)| !counts.is_empty())
+    .map(|(key, counts)| {
+        let rules = counts
+            .iter()
+            .map(|(rule, count)| format!("{rule} {count}件"))
+            .collect::<Vec<_>>()
+            .join("・");
+        format!("{key}: {rules}")
+    })
+    .collect::<Vec<_>>()
+    .join("、");
+    format!("設定で外した指摘 {}件（{groups}）", suppressed.total())
+}
+
 fn print_lint_human(run: &LintRun) {
     let file = &run.file;
     let report = &run.report;
     println!("=== lint: {file} ===");
     println!("検出件数: {}", report.stats.total_findings);
+    if let Some(line) = doc_type_line(&report.stats) {
+        println!("{line}");
+    }
+    if let Some(suppressed) = &run.suppressed {
+        println!("{}", suppressed_line(suppressed));
+    }
     if !report.stats.by_category.is_empty() {
         println!("カテゴリ別内訳:");
         let mut categories = report.stats.by_category.iter().collect::<Vec<_>>();
@@ -372,9 +459,13 @@ fn print_lint_human(run: &LintRun) {
     if let Some(reading_load) = &run.reading_load {
         println!("=== 読解負荷（推敲用の指さし・自然度スコアには含まない） ===");
         println!(
-            "指摘件数: {}（本文 {} 文）\n",
+            "指摘件数: {}（本文 {} 文）",
             reading_load.stats.total, reading_load.stats.sentences
         );
+        if let Some(suppressed) = &run.reading_load_suppressed {
+            println!("{}", suppressed_line(suppressed));
+        }
+        println!();
         for finding in &reading_load.findings {
             println!("[指さし] L{} ({})", finding.line, finding.category);
             println!("    該当箇所: {}", finding.excerpt);
@@ -388,10 +479,6 @@ pub(super) fn execute(args: LintArgs) -> Result<ExitCode, Error> {
     note_experimental_flag(args.experimental);
     let config = load_config(args.config.as_deref(), args.no_config)?;
     let morphology = Morphology::new()?;
-    let genre = args
-        .genre
-        .or_else(|| config.as_ref().and_then(|config| config.genre))
-        .map(Genre::as_str);
     let fail_on = args
         .fail_on
         .or_else(|| config.as_ref().and_then(|config| config.fail_on));
@@ -431,11 +518,26 @@ pub(super) fn execute(args: LintArgs) -> Result<ExitCode, Error> {
     let mut runs = Vec::new();
     for file in &args.files {
         let text = read_input(file)?;
-        let mut report = configured_lint(&text, &morphology, genre, ALL_RULES, config.as_ref())?;
+        let settings = file_settings(
+            args.genre,
+            args.doc_type,
+            config.as_ref(),
+            Some(Path::new(file)),
+        );
+        let doc_type = settings.doc_type;
+        let genre = resolved_genre(settings.genre, doc_type);
+        let (mut report, suppressed) = configured_lint(
+            &text,
+            &morphology,
+            genre,
+            doc_type,
+            ALL_RULES,
+            config.as_ref(),
+        )?;
         let baseline = match (&baseline_data, &baseline_map) {
             (Some((baseline_file, _)), Some(records)) => {
                 if let Some(record) = records.get(file.as_str()) {
-                    ensure_baseline_compatible(record, file, genre, ALL_RULES)?;
+                    ensure_baseline_compatible(record, file, genre, doc_type, ALL_RULES)?;
                     match lint::apply_baseline(&mut report.findings, record, baseline_file.clone())
                     {
                         Ok(report) => Some(report),
@@ -456,18 +558,20 @@ pub(super) fn execute(args: LintArgs) -> Result<ExitCode, Error> {
             }
             _ => None,
         };
-        let reading_load = if !args.no_reading_load {
+        let (reading_load, reading_load_suppressed) = if !args.no_reading_load {
             let mut report = lint::analyze_reading_load(&text, &morphology, genre)?;
-            apply_reading_load_config(&mut report, config.as_ref());
-            Some(report)
+            let suppressed = apply_reading_load_config(&mut report, config.as_ref());
+            (Some(report), suppressed.into_option())
         } else {
-            None
+            (None, None)
         };
         runs.push(LintRun {
             file: file.clone(),
             report,
+            suppressed: suppressed.into_option(),
             baseline,
             reading_load,
+            reading_load_suppressed,
         });
     }
     if let Some(records) = &baseline_map {
@@ -491,12 +595,18 @@ pub(super) fn execute(args: LintArgs) -> Result<ExitCode, Error> {
             .map(|run| LintOutput {
                 file: &run.file,
                 suiko_version: env!("CARGO_PKG_VERSION"),
-                stats: &run.report.stats,
+                stats: StatsOutput {
+                    stats: &run.report.stats,
+                    suppressed_by_config: run.suppressed.as_ref(),
+                },
                 first_fixes: lint::first_fixes(&run.report.findings, lint::FIRST_FIX_LIMIT),
                 findings: finding_outputs(&run.report.findings),
                 baseline: run.baseline.as_ref(),
                 reading_load: run.reading_load.as_ref().map(|report| ReadingLoadOutput {
-                    stats: &report.stats,
+                    stats: StatsOutput {
+                        stats: &report.stats,
+                        suppressed_by_config: run.reading_load_suppressed.as_ref(),
+                    },
                     findings: finding_outputs(&report.findings),
                 }),
             })

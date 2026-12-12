@@ -108,6 +108,59 @@ const AVOIDANCE_WORDS: &[&str] = &[
     "途絶える",
 ];
 
+// 打ち消しの形でも否定を述べない副詞句（むだなく、問わず）。
+static NEUTRAL_NEGATIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"むだなく|無駄なく|問わず|関係なく|もれなく|漏れなく|欠かさず|絶え間なく|間違いなく|余すことなく|ことなく")
+        .expect("valid neutral negation regex")
+});
+// 否定と同じ向きを語で述べる言い方（特になし、休業します、対象外）。
+const ABSENCE_WORDS: &[&str] = &[
+    "なし",
+    "無し",
+    "休業",
+    "休館",
+    "休診",
+    "休み",
+    "休む",
+    "中止",
+    "欠席",
+    "対象外",
+];
+
+/// `tokens`（`unit`の一部）の否定の数。否定の語、打ち消しの接頭辞（未対応、不要）、
+/// 否定の向きの語（なし、休業）と、文末の向きと同じく回避・停止の語（避ける、防止）を数え、
+/// 慣用句の中の語と「しか〜ない」の「ない」は数えない。数の偶奇が向きになる（止めずに は肯定の向き）。
+pub(super) fn negations_in(unit: &Unit, tokens: &[Morpheme]) -> usize {
+    let (Some(first), Some(last)) = (tokens.first(), tokens.last()) else {
+        return 0;
+    };
+    let idioms = NEGATION_IDIOMS
+        .find_iter(&unit.text)
+        .chain(NEUTRAL_NEGATIONS.find_iter(&unit.text))
+        .map(|found| found.range())
+        .collect::<Vec<_>>();
+    let only = tokens
+        .iter()
+        .position(|token| token.surface == "しか" && token.pos(0) == "助詞")
+        .unwrap_or(tokens.len());
+    let words = tokens
+        .iter()
+        .enumerate()
+        .filter(|(index, token)| {
+            let negative = is_negative_token(token) && *index < only;
+            (negative
+                || ABSENCE_WORDS.contains(&token.normalized())
+                || AVOIDANCE_WORDS.contains(&token.dictionary_form()))
+                && !idioms.iter().any(|range| range.contains(&token.byte_start))
+        })
+        .count();
+    let prefixed = NEGATION_PREFIX
+        .find_iter(&unit.text[first.byte_start..last.byte_end])
+        .filter(|found| !matches!(found.as_str(), "未来" | "未明" | "未満"))
+        .count();
+    words + prefixed
+}
+
 fn is_negative_token(token: &Morpheme) -> bool {
     match token.pos(0) {
         "助動詞" => matches!(token.dictionary_form(), "ない" | "ぬ" | "ず"),
@@ -197,13 +250,30 @@ fn predicate_polarity(unit: &Unit) -> PredicatePolarity {
 /// 打ち消された語（否定の語の前の内容語）の正規化表記。「仕様がない」の「ない」のように
 /// 直前が助詞なら、ある・ないを述べる「ない」として語を持たない（None）。
 fn negated_words(unit: &Unit) -> Vec<Option<String>> {
+    negated_words_within(unit, 0..unit.text.len())
+}
+
+/// `tokens`（`unit`の一部）で打ち消された語の正規化表記。
+pub(super) fn negated_lemmas(unit: &Unit, tokens: &[Morpheme]) -> Vec<String> {
+    let (Some(first), Some(last)) = (tokens.first(), tokens.last()) else {
+        return Vec::new();
+    };
+    negated_words_within(unit, first.byte_start..last.byte_end)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn negated_words_within(unit: &Unit, span: std::ops::Range<usize>) -> Vec<Option<String>> {
     let idioms = NEGATION_IDIOMS
         .find_iter(&unit.text)
         .map(|found| found.range())
         .collect::<Vec<_>>();
     let mut words = Vec::new();
     for (index, token) in unit.tokens.iter().enumerate() {
-        if !is_negative_token(token) || idioms.iter().any(|range| range.contains(&token.byte_start))
+        if !span.contains(&token.byte_start)
+            || !is_negative_token(token)
+            || idioms.iter().any(|range| range.contains(&token.byte_start))
         {
             continue;
         }

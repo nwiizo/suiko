@@ -135,6 +135,13 @@
       "prompt": "この日本語文書の誤字脱字だけを直し、文体や構成には触れないでください。"
     },
     {
+      "id": "rationale-pr-body",
+      "split": "train",
+      "expected": "trigger",
+      "capability": "rationale writing",
+      "prompt": "このdiffについて、変更の目的と判断理由が会話を見ていない人にも分かる日本語のPR本文を書いてください。"
+    },
+    {
       "id": "holdout-note-natural",
       "split": "test",
       "expected": "trigger",

@@ -186,6 +186,18 @@ const RULES: &[Rule] = &[
     // 人間文書の約半数に付く（devで36/75文書）。
     rule("negated_contrast", Pattern, Low, Span),
     rule("short_subject_comma", Punctuation, Low, Span),
+    // v0.4.4で追加。nanaism/yomiyasu（MIT）のlintと、coji/natural-japanese（MIT）の
+    // `negation_repetition`から取り込んだ。どれも人の文章に普通にある形で、生成文への偏りを
+    // 測るまで評価中にする（suiko-eval/eval/competitive-review-2026-12-05.md）。
+    rule("bare_verb_chain", Meaning, Low, Span).evaluating(),
+    rule("copy_comma_noun", Meaning, Low, Span).evaluating(),
+    rule("dash_insertion", Punctuation, Low, Span).evaluating(),
+    rule("dash_list_ending", Punctuation, Low, Span).evaluating(),
+    rule("trailing_colon", Punctuation, Low, Span).evaluating(),
+    rule("negation_repetition", Pattern, Low, Span).evaluating(),
+    rule("stock_expression", Wording, Low, Span).evaluating(),
+    // `--doc-type slides`のときだけ出す（yomiyasuの`slide_comma`）。
+    rule("slide_comma", Punctuation, Low, Span).evaluating(),
 ];
 
 static CATEGORIES: LazyLock<Vec<&'static str>> =

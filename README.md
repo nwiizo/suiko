@@ -43,12 +43,12 @@ suiko --version
 Rustを入れずに使う場合は、[GitHub Releases](https://github.com/nwiizo/suiko/releases)から取得できます。対応する環境はmacOS（Apple Silicon / Intel）、Linux（x86_64 / aarch64）、Windows（x86_64）です。各アーカイブにSHA-256ファイルが付きます。
 
 ```sh
-# v0.4.3 / macOS（Apple Silicon）
-curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.3/suiko-v0.4.3-aarch64-apple-darwin.tar.gz
-curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.3/suiko-v0.4.3-aarch64-apple-darwin.tar.gz.sha256
-shasum -a 256 -c suiko-v0.4.3-aarch64-apple-darwin.tar.gz.sha256
-tar xzf suiko-v0.4.3-aarch64-apple-darwin.tar.gz
-./suiko-v0.4.3-aarch64-apple-darwin/suiko --version
+# v0.4.4 / macOS（Apple Silicon）
+curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.4/suiko-v0.4.4-aarch64-apple-darwin.tar.gz
+curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.4/suiko-v0.4.4-aarch64-apple-darwin.tar.gz.sha256
+shasum -a 256 -c suiko-v0.4.4-aarch64-apple-darwin.tar.gz.sha256
+tar xzf suiko-v0.4.4-aarch64-apple-darwin.tar.gz
+./suiko-v0.4.4-aarch64-apple-darwin/suiko --version
 ```
 
 以降の例で`suiko`として実行するには、展開した実行ファイルをPATHの通ったディレクトリへ配置してください。
@@ -80,6 +80,30 @@ printf '重要なのは、結論です。\n' | suiko lint - --json
 ```
 
 `--genre`には`essay`、`tech`、`business`を指定でき、ジャンル別の閾値を使います。一部のルールはジャンルを明示した場合だけ有効です。各指摘（finding）にはカテゴリ、対象行、抜粋、理由、重要度が付きます。必要な比較や意図した反復は、そのまま残せます。
+
+`--doc-type`には文書の種類を指定できます。その種類で普通の書き方を指す規則を外し、種類に限った規則を加えます。`--genre`を省くと、種類に対応するジャンルの閾値を使います。`lint`・`check`・`compare`で使えます。
+
+```sh
+suiko lint deck.md --doc-type slides
+suiko lint minutes.md --doc-type minutes --json
+```
+
+| 種類 | ジャンル | 外す規則と、種類に限った規則 |
+|---|---|---|
+| `pr`（PR説明）、`incident`（障害報告） | business | `high_bullet_ratio`を外す |
+| `manual`（マニュアル） | tech | `high_bullet_ratio`を外す |
+| `minutes`（議事録） | business | `bullet_bold_label`・`high_bullet_ratio`・`repeated_sentence_ending`・`te_nominal_stop`を外す |
+| `slides`（スライド） | tech | `bare_verb_chain`・`boilerplate_heading`・`bullet_bold_label`・`cleft_list_ending`・`high_bullet_ratio`・`te_nominal_stop`を外し、`slide_comma`を加える |
+| `essay`（エッセイ・小説） | essay | `bare_verb_chain`・`metaphor_label`・`short_object_comma`を外す。`essay_report_density`はこの種類だけで出す |
+| `promo`（紹介記事・宣伝文） | essay | `bare_verb_chain`・`evaluation_fragment_run`・`metaphor_label`・`te_nominal_stop`、絵文字の3規則、短い主題・主語・目的語の読点の3規則を外す。`copy_comma_noun`は文書に2件以上あるときだけ出す |
+| `mail`（メール・チャット） | business | 絵文字の3規則、`boilerplate_closing`、`forbidden_phrase`の「ご質問ありがとうございます」を外す |
+| `script`（台詞・脚本） | essay | `bare_verb_chain`・`evaluation_fragment_run`・`metaphor_label`・`repeated_sentence_ending`・`te_nominal_stop`、読点の3規則を外す。`dialogue_period`はこの種類だけで出す |
+| `article`（技術記事）、`paper`（論文・研究レポート） | tech | なし |
+| `proposal`（提案書）、`formal`（公用文・規程・契約書・仕様書） | business | なし |
+
+`slide_comma`（評価中、確度low）は、スライドの見出しの読点と、1行で終わる60字以内の箇条・段落にある間を作るだけの読点を示します。文書の題を除く`#`の見出しでは、かぎ括弧・コード・リンクの中と数字の区切りを除くすべての読点が候補です。箇条と段落では、文頭の接続の語、「言えば」などの決まった形、時や場面の句、短い主題・主語・目的語の直後の読点だけを見ます。逆接・条件・理由の読点と名詞の並びは残せます。
+
+種類を指定しないときの出力は、これまでと同じです。種類を指定すると、JSONの`stats`に`doc_type`と、外した件数を規則ごとに数えた`skipped_by_doc_type`が加わり、表示にも1行で出ます。外した件数を見て、その種類でも直したい指摘がないかを確かめられます。`--baseline`は、種類が違うbaselineを受け付けません。種類の一覧は`capabilities --json`の`doc_types`にあります。出し分けの表は[yomiyasu](https://github.com/nanaism/yomiyasu)の`--doc-type`を元にしています。
 
 指摘があると、lintは最初に「まず直す候補」を5件まで示します（JSONでは`first_fixes`）。重大度の高い順に、同じ重大度では規則の確度（high・medium・low）の高い順に並べ、一つの規則からは2件までにします。確度は[suiko-eval](https://github.com/nwiizo/suiko-eval)の品質表で決めています。人間の文書にほとんど付かず、ラベル付き標本の条件を満たした規則はhighです。人間の文書の多くに付く規則、評価中の規則、文書全体の統計はlowです。JSONの各指摘も、規則の族（`family`）と確度（`confidence`）を返します。生成文の評価で注釈と重ならなかった`sensory_role_mismatch`は、条件を満たしていてもmediumにしています。確度は規則の傾向で、個々の指摘が正しいかは本文で確かめてください。
 
@@ -198,6 +222,17 @@ v0.4.3から、`lint`・`check`・`compare`は評価中の規則も含めて全�
 
 規則ごとの件数は、生成文と人間の文書の1000字あたりで[suiko-evalの実行比較](https://github.com/nwiizo/suiko-eval/blob/main/eval/competitive-review-2026-11-15.md)に記録しています。
 
+[yomiyasu](https://github.com/nanaism/yomiyasu)と[natural-japanese](https://github.com/coji/natural-japanese)から、次の規則を評価中（確度low）として取り込みました。どれも人の文章に普通にある形で、生成文書180件では1件も当たらず、人間の文書には当たるものがあります。見直しのきっかけとして読み、残す条件に当たれば残してください。
+
+- `bare_verb_chain`: 主語も目的語もない動詞を読点で3つ以上並べて止める文（「書く、消す、また書く。」）。
+- `copy_comma_noun`: 修飾語と短い名詞の間に読点を打って名詞で止める、キャッチコピーの型（「迷わない、仕組み。」）。
+- `dash_insertion`・`dash_list_ending`: 補足をダッシュで挟む書き方と、名詞の並びをダッシュで閉じる書き方。区切り線・図・出典の行は見ず、1文書に3件までにします。
+- `trailing_colon`: 行末のコロンで終わり、次の行が箇条書き・表・コードではない段落の行。一覧への導入は`predicate_colon_lead`が見ます。
+- `negation_repetition`: 文末を打ち消しで終える文が文書に4文以上ある箇所（問いの「ではないか」は数えない）。
+- `stock_expression`: 「多岐にわたる」「が求められている」。白書・行政文書に多いため、`revision_expression`から分けました。
+
+既存の規則には、`forbidden_phrase`に「正直に言うと」「本音を言うと」「避けたいのは」「見落とされがち」（いずれもinfo）と「ご質問ありがとうございます」、`translationese`に「に他なりません」、ソフトウェアの「版を上げる」「回帰が出る」（「日本語版」「原点回帰」は除く）、`boilerplate_closing`に「参考になれば幸いです」を足しました。
+
 既定の検出範囲が広がったため、v0.4.2以前のbaselineは作り直してください。古いbaselineは`stats.experimental`の不一致で止まり、作り直しを案内します。JSONの構造は追加だけですが、候補の件数と`--fail-on info`の終了結果が変わることがあります。不要なルールは`.suiko.toml`の`disabled_rules`や理由付きの個別許可で調整できます。
 
 ### 読解負荷を確認する
@@ -278,25 +313,37 @@ suiko diff before.md after.md
 suiko diff before.md after.md --json
 # warn以上の候補があれば終了コード2を返す
 suiko diff before.md after.md --fail-on warn
+# Gitの版にあるファイルを改稿前、作業ツリーのファイルを改稿後として比べる
+suiko diff --rev HEAD draft.md
 ```
+
+`--rev`は、改稿前の文書を別のファイルに取っておかなくても比べられるようにするためのものです。JSONの`before.revision`に、解決したコミットIDが入ります。その版にファイルがなければ終了コード1で止まります。
 
 `--baseline`は指摘の増減だけを比べます。`diff`は改稿前後の本文を文・箇条書き・見出し・引用行の単位で対応づけ、書き換えた箇所で次の変化を候補として返します。意味が同じかどうかは判定しません。候補が出ない変更も読み直す対象です。
 
 | category | 重要度 | 見る変化 |
 |---|---|---|
-| `number_changed` | warn / info | 数値と単位・約・最大・以上などの修飾、「<」「≥」などの比較の記号、曜日。桁区切りと全角・半角の違いは同じ値として扱い、文書内の別の文へ移した値は数えない。「30日」→「30日間」のように期間を表す「間」の有無だけが違う場合はinfo |
+| `number_changed` | warn / info | 数値と単位・約・最大・以上などの修飾、「<」「≥」などの比較の記号、曜日。桁区切りと全角・半角の違いと、「午後3時」→「15時」のような24時制への書き換えと、「18:00」→「18時」は同じ値として扱い、数字の直前の「▲」「△」は負の符号として読む（「▲3.2%」→「3.2%」は示し、「△120万円」→「-120万円」「▲3%」→「3%減」は示さない）。文書内の別の文へ移した値は数えない。「30日」→「30日間」のように期間を表す「間」の有無だけが違う場合はinfo |
 | `negation_changed` | warn | 対応する文で「ない」「ず」「ません」「不要」「禁止」などの否定の数が変わり、文末の述語の肯定・否定が入れ替わった箇所（「未実装です」→「実装します」のような名詞の述語を含む）と、字面がほぼ同じで両方にある語の打ち消しが増減した箇所。「防ぐ」「避ける」「なくなる」「止まる」などの回避・消失・停止の語は文末で否定と同じ向きに数え、「防ぐ」→「しないようにする」は示さず「防ぐ」→「防がない」は示す。「かもしれない」「なければならない」「ではなく」などの慣用句は数えない |
 | `sentence_function_changed` | warn / info | 対応する文の文末の働き（依頼・禁止・義務・勧め・可能・推量・疑問・過去・体言止め・受身・可能・説明）。「保存できます」→「保存してください」などはwarn、「〜する」→「〜した」のような時制だけの変化と、受身・可能・尊敬のどれにも読める「れる／られる」との行き来はinfo、体言止めを文にした変化は数えない。可能は「できる」のほか、「読める」「使える」のように五段動詞から派生した可能動詞を辞書で確かめて含める |
 | `certainty_changed` | warn | 「予定」「暫定」「一部」などの留保、「かもしれない」「と思われる」「見込み」「おそらく」などの推量、「必ず」「全て」「確定」「必須」などの強め。形態素の境界で照合する。推量は1文に1つと数え、同じ強さの推量どうしの言い換え（かもしれない→恐れがある）は示さない |
 | `condition_changed` | warn / info | 「ば」「たら」「なら」「場合」「とき」などの条件、「だけ」「のみ」「以外」「除く」「ただし」などの限定、「など」「といった」「をはじめ」の例示の数。条件・限定が減るか、例示の語がすべて消えて一覧が閉じればwarn、それ以外はinfo |
 | `frequency_changed` | warn / info | 「毎日」「毎週」「随時」「ときどき」「いつも」「定期的に」などの頻度の語。替わるか消えればwarn、増えただけならinfo。「毎回」と「〜するたびに」などの同じ頻度の言い換えは示さない |
-| `choice_changed` | warn | 「または」「いずれか」「どちらか」の一つを選ぶ言い方と、「両方」「すべて」「いずれも」の全部を求める言い方が入れ替わった箇所。片側に両方の言い方がある文は比べない |
+| `choice_changed` | warn | 「または」「いずれか」「どちらか」の一つを選ぶ言い方と、「両方」「すべて」「いずれも」の全部を求める言い方が入れ替わった箇所と、「電話かメール」→「電話とメール」のように「か」「または」でつないだ名詞を「と」「および」で並べ直した箇所。片側に両方の言い方がある文は比べない |
+| `quantifier_removed` | warn | 「すべて」「全員」「一切」「例外なく」などの全部を表す語が、書き換えた文と文書全体の両方で減った箇所。同じ集まりの言い換え（漏れなく→すべて）と、「も」で項目を並べ直した書き換えは示さない |
+| `deadline_removed` | warn | 「までに」「以内」「より前に」「期限」「必着」が消え、後の文に期限の言い方が残っていない箇所（「月末までに」→「月末に」）。「5MB以内」のような量の上限、「参考までに」、有効期限などの物の期限は数えない |
 | `identifier_changed` | warn | インラインコード、URL、数字や記号を含む英数字の語、大文字の略語 |
 | `quotation_changed` | warn | かぎ括弧の中身。引用符を外しただけで本文に同じ文字列が残る場合は除く |
 | `citation_changed` | warn | `[1]`、`[^note]`、（著者 年）、注番号 |
 | `subject_added` | warn | 変更前にない、人・組織・システムを表す主語（担当者、運用チーム、CLIなど） |
 | `recipient_added` | warn | 書き換えた範囲で、通知・報告・依頼の相手を「管理者に」「運用チームへ」などと補った箇所。原文や資料に相手の指定があるか確認する |
 | `subject_object_swapped` | warn | 「AがBを呼ぶ」が「BがAを呼ぶ」になる入れ替わり |
+| `role_swapped` | warn | 2つの名詞の役（が・は・を・に と、掛かる述語）だけが入れ替わった文。「田中さんが佐藤さんに説明した」→「佐藤さんが田中さんに説明した」、「部長が承認した案を課長が修正した」→「課長が承認した案を部長が修正した」。語順だけを変えた文は示さない |
+| `value_swapped` | warn | 項目と値の集まりは同じまま、どの項目にどの値が付くかが変わった文（「小学生は午後3時、中学生は午後6時」→「小学生は18時、中学生は15時」）。項目ごと並べ替えた文は示さない |
+| `person_swapped` | warn | 話題（「初日の受付は」「二日目は」）と組だった人が、別の話題と組になった文。「初日の受付は田中さん、二日目は鈴木さん」→「初日の受付は鈴木さん、二日目は田中さん」。3人以上の巡りと、同じ変更範囲の別の文に分かれた組も見る。話題や文の順を入れ替えただけの文、敬称だけの変更は示さない |
+| `negation_moved` | warn | ある話題の中身から否定が消え、別の話題の中身に否定が増えた文（「本番では旧版を使わず、検証では新版を使う」→「本番では旧版を使う。検証では新版を使わない」）。「避ける」→「しないようにする」のような同じ向きの言い換えと、分けた文に同じ否定が残る書き換えは示さない |
+| `boundary_changed` | warn | 境目の値を含まない言い方（超える・未満）と、含む言い方（以上・以下・達する）が入れ替わった文（「2秒を超えたら」→「2秒以上なら」）。「8GBを超えないように」→「8GB以下に」のような打ち消しの言い換えと、「30度を超える」→「上回る」は示さない。向きが逆になった変化（以上→以下）は`number_changed`で示す |
+| `obligation_changed` | warn | 「必須ではありません」「任意です」と「不要です」の入れ替わり。「必須です」→「任意です」のような義務の強さの変化は`sentence_function_changed`と`certainty_changed`が示す |
 | `sentence_removed` / `sentence_added` | warn | 対応する文がなく、内容語も相手側に残っていない文 |
 | `protected_changed` | warn | コードブロックの中身 |
 | `table_changed` | warn / info | 表の行を字面の近さで対応づけ、セルの数値・識別子が変わればwarn、文言だけならinfo。対応のない行は件数を示す |
@@ -306,7 +353,7 @@ suiko diff before.md after.md --fail-on warn
 | `structure_changed` | info | 箇条書きと地の文の入れ替わり、見出しの階層の変化 |
 | `causal_changed` | warn / info | 対応する文で「ため」「ので」「により」「原因」などの因果の接続が増減した箇所。「関連」「相関」「関係」だけを述べた文を因果の文にした場合はwarn、それ以外はinfo |
 | `feeling_added` | info | 変更前にない「申し訳」「安心」「ぜひ」「興味深い」などの気持ち・評価の語 |
-| `promise_added` | warn / info | 変更前にない「いたします」「徹底します」「二度と」「努めてまいります」「保証する」「担保される」などの書き手の約束。保証・担保・再発防止・「二度と」・「約束します」はwarn、それ以外はinfo |
+| `promise_added` | warn / info | 変更前にない「いたします」「徹底します」「二度と」「努めてまいります」「保証する」「担保される」などの書き手の約束。保証・担保・再発防止・「二度と」・「約束します」はwarn、それ以外はinfo。原文にも保証や誓いがある文では、その相手・主題・範囲が替わった場合（「Freeプランの利用者にも」→「Proプランの利用者にも」、「のみ」→「も」）にwarnで示す。「当社は」→「弊社は」のような同じ相手の言い換えは示さない |
 | `nominalization_added` | info | 「減らせます」→「削減が可能です」のように、「が可能」「の実施」「を担保」などの名詞中心の表現が増えた箇所。正式な文体や定義語を保ちながら、硬くなっていないか読み直す |
 | `register_changed` | info | 文書全体で敬体の割合が20ポイント以上変わった（5文以上の文書） |
 
@@ -370,13 +417,28 @@ text = "重要なのは"
 reason = "連載で意図的に使う表現"
 ```
 
-- `genre`と`fail_on`は省略可能な既定値で、CLI引数が優先されます。
+- `genre`・`doc_type`・`fail_on`は省略可能な既定値で、CLI引数が優先されます。
+- `[[paths]]`で、ファイルごとに`doc_type`と`genre`を選べます。スライドと議事録と記事が同じリポジトリにあるときに、1回の`lint`や`compare`で種類ごとの規則を使い分けるためのものです。
+
+  ```toml
+  [[paths]]
+  glob = "slides/**/*.md"
+  doc_type = "slides"
+
+  [[paths]]
+  glob = "blog/*"
+  genre = "essay"
+  ```
+
+  `glob`は、コマンドラインで渡したパスを設定ファイルのあるディレクトリからの相対パスに直して照らします。`*`と`?`は`/`をまたがず、`**`は任意の深さに当たります。`doc_type`と`genre`はそれぞれ、CLI引数、最初に当たった`[[paths]]`、設定の最上位の順で決まります。当たった`[[paths]]`にないキーは最上位の値を使い、後ろの`[[paths]]`からは取りません。設定ファイルのディレクトリの外のファイルと標準入力は、どの`glob`にも当たりません。本文やfront matterからの推測はしません。`lint`・`compare`・`check`で使え、JSONの各ファイルの`stats`に実際に使った値が入ります。
 - `disabled_rules`は`findings`と読解負荷の該当カテゴリを無効にします。
 - `allow`は同じ`category`で、`excerpt`に`text`を含む指摘を除外します。`reason`は必須です。
 - `--config <path>`で設定を指定でき、`--no-config`で読み込みを無効にできます。
 - 未知のキーやルール、空の`text`・`reason`、`version = 1`以外は実行エラーです。
 
-設定による除外は、指摘件数の集計、前回比較、終了コードの判定より前に適用します。この設定は`lint`用です。
+設定による除外は、指摘件数の集計、前回比較、終了コードの判定より前に適用します。`disabled_rules`と`allow`は`lint`の指摘に適用します。
+
+設定が指摘を1件でも外すと、`lint`は外した件数を示します。表示では「設定で外した指摘 2件（disabled_rules: kanji_run 1件、allow: forbidden_phrase 1件）」の1行、JSONでは`stats.suppressed_by_config`（`disabled_rules`と`allow`の規則ごとの件数）です。古い許可が新しい指摘まで隠していないかを確かめられます。
 
 ### プロジェクト独自の形態素ルール
 
@@ -413,7 +475,21 @@ tokens = [
 suiko outline draft.md --json
 suiko terms draft.md --json
 suiko terms --audit docs/*.md --json
+suiko outline draft.md --paragraphs
+suiko terms --calques draft.md
 ```
+
+`outline --paragraphs`は、文書を段落に分け、番号と行番号を付けた確認用の表を出します。単位は、見出しの行、箇条書きの1項目（続きの行を含む）、表の1行、空行で区切った地の文です。コードブロック、front matter、HTMLコメントは数えません。表の「確認」列を埋めながら読むと、すべての段落を一度ずつ見たことが残ります。
+
+```sh
+suiko outline draft.md --paragraphs > review.md
+# review.md の「確認」列を埋める（当たるものがない段落は「なし」）
+suiko outline draft.md --paragraphs --review review.md
+```
+
+`--review`は、埋めた表（または「番号: 確認」の行）を今の文書と照らし、確認が空の段落、今の文書にない番号、書いたときと行か本文が違う段落を示します。どれかがあれば終了コード2です。確認を書き終える前に直し始めたり、直したあとの段落を読み直さずに済ませたりするのを防ぐためのもので、確認の中身が正しいかは判断しません。
+
+`terms --calques`は、仕組みを場所にたとえた名詞（依存先、受け口）と、機械の処理に当てた動きの動詞（APIを叩く、CIを回す）の候補を一覧にします。誤検出を含むので`lint`の指摘には入れていません。1件ずつ、読み手の分野で決まった呼び名か、その動詞だけで何が起きるかが分かるかを確かめ、当てはまらないものだけを直します。どちらも[natural-japanese](https://github.com/coji/natural-japanese)の`paragraphs.py`と`calques.py`を元にしています。
 
 `terms --audit`は用語候補を複数ファイルで集計し、Sudachiの正規化表記を使って「サーバー／サーバ」等の表記揺れをまとめます。置換や辞書への書き込みは行いません。
 

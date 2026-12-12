@@ -1,12 +1,14 @@
 //! 変えてはいけない値の照合: 数値、識別子、引用、出典。
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::units::{URL, Unit};
 use super::{
-    DiffFinding, DocumentValues, block_raw, block_text, distinct, item_change, multiset_diff,
+    DiffFinding, DocumentValues, block_raw, block_text, distinct, finding, item_change,
+    multiset_diff,
 };
 use crate::text::inline_code_ranges;
 
@@ -66,15 +68,185 @@ fn without_period(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
+// 「午前・午後＋時」。24時制に直しただけの書き換えを、値の変化として数えない。
+static TWELVE_HOUR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(午前|午後)([0-9０-９]{1,2})時").expect("valid twelve-hour regex")
+});
+
+/// 「午後3時」を「15時」、「午前9時」を「9時」にそろえる。12時を超える値と読めない値はそのまま残す。
+fn twenty_four_hour(text: &str) -> std::borrow::Cow<'_, str> {
+    TWELVE_HOUR.replace_all(text, |captures: &regex::Captures| {
+        let hour = normalize_number(&captures[2]).parse::<u32>().ok();
+        match (&captures[1], hour) {
+            ("午後", Some(hour @ 1..=11)) => format!("{}時", hour + 12),
+            ("午前", Some(hour @ 0..=12)) => format!("{hour}時"),
+            ("午後", Some(12)) => "12時".to_owned(),
+            _ => captures[0].to_owned(),
+        }
+    })
+}
+
+// 「5時半」。「17時30分」と書き直しただけの推敲を、30分が増えた変化として数えない。「1時間半」は期間なので外れる。
+static HALF_HOUR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([0-9０-９]{1,2})時半").expect("valid half-hour regex"));
+
+fn half_hours(text: &str) -> std::borrow::Cow<'_, str> {
+    HALF_HOUR.replace_all(text, "${1}時30分")
+}
+
+// 「18:00」「9:30」の時刻。分が0の時刻は「18時」と同じ値にそろえる。「18:00:00」と比（16:9）は外す。
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(^|[^0-9０-９:：])([0-9０-９]{1,2})[:：]([0-9０-９]{2})")
+        .expect("valid clock regex")
+});
+
+fn clock_hours(text: &str) -> std::borrow::Cow<'_, str> {
+    CLOCK.replace_all(text, |captures: &regex::Captures| {
+        let end = captures.get(0).map_or(text.len(), |found| found.end());
+        if text[end..].starts_with(|ch: char| {
+            ch.is_ascii_digit() || ('０'..='９').contains(&ch) || matches!(ch, ':' | '：')
+        }) {
+            return captures[0].to_owned();
+        }
+        let minute = normalize_number(&captures[3]);
+        let time = if minute == "00" {
+            format!("{}時", &captures[2])
+        } else {
+            format!("{}時{}分", &captures[2], &captures[3])
+        };
+        format!("{}{time}", &captures[1])
+    })
+}
+
+// 数字のすぐ前（空白1つまで）の「▲」「△」は会計の負の符号。上げ下げ・評価・箇条の記号は
+// 比較の単位を作るときに別の字へ替えてある（`neutralize_marks`）。▲3月、▲7六歩 は符号に読まない。
+static TRIANGLE_SIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[▲△][ \t]?([0-9０-９][0-9０-９,，.．]*)(.?)").expect("valid triangle sign regex")
+});
+
+fn triangle_signs(text: &str) -> std::borrow::Cow<'_, str> {
+    TRIANGLE_SIGN.replace_all(text, |captures: &regex::Captures| {
+        let next = &captures[2];
+        let not_sign = matches!(next, "年" | "月" | "/" | "／")
+            || next
+                .chars()
+                .next()
+                .is_some_and(|ch| "一二三四五六七八九".contains(ch));
+        if not_sign {
+            captures[0].to_owned()
+        } else {
+            format!("-{}{next}", &captures[1])
+        }
+    })
+}
+
+/// 上げ下げの記号（▼▽のある段落）、評価の記号（○◎◯△×✕に数が続く行と、評価の○のある段落の△）、
+/// 行頭の箇条の▲を、符号に読まない字に替える。字の長さを変えないので、位置の対応は崩れない。
+pub(super) fn neutralize_marks(lines: &mut [String]) {
+    const NEUTRAL: &str = "◇";
+    let rating_row = |line: &str| {
+        let chars = line.chars().collect::<Vec<_>>();
+        chars
+            .windows(2)
+            .filter(|pair| {
+                "○◎◯△×✕".contains(pair[0])
+                    && (pair[1].is_ascii_digit() || ('０'..='９').contains(&pair[1]))
+            })
+            .count()
+            >= 2
+    };
+    let rating_circle = |line: &str| {
+        let body = line
+            .trim_start()
+            .trim_start_matches(['-', '*', '+', '|', ' ']);
+        let chars = body.chars().collect::<Vec<_>>();
+        chars.iter().enumerate().any(|(index, ch)| {
+            if !"○◎◯〇".contains(*ch) {
+                return false;
+            }
+            // 伏せ字の○○と、行頭で語の前に置いた箇条の○は数えない。
+            let previous = index.checked_sub(1).map(|index| chars[index]);
+            let next = chars.get(index + 1).copied();
+            let masked = previous.is_some_and(|ch| "○◎◯〇".contains(ch))
+                || next.is_some_and(|ch| "○◎◯〇".contains(ch));
+            let bullet = index == 0 && next.is_some_and(char::is_whitespace);
+            !masked
+                && !bullet
+                && next.is_none_or(|ch| {
+                    ch.is_ascii_digit()
+                        || ('０'..='９').contains(&ch)
+                        || ch.is_whitespace()
+                        || matches!(ch, '|' | ':' | '：')
+                })
+        })
+    };
+    let mut start = 0;
+    while start < lines.len() {
+        let mut end = start;
+        while end < lines.len() && !lines[end].trim().is_empty() {
+            end += 1;
+        }
+        let paragraph = &mut lines[start..end];
+        let arrows = paragraph.iter().any(|line| line.contains(['▼', '▽']));
+        let circles = paragraph.iter().any(|line| rating_circle(line));
+        for line in paragraph.iter_mut() {
+            if arrows {
+                *line = line.replace(['▲', '△'], NEUTRAL);
+                continue;
+            }
+            if circles || rating_row(line) {
+                *line = line.replace('△', NEUTRAL);
+            }
+            // 行頭の▲は箇条の記号。▲と数と単位だけの行は符号に読む。
+            let body = line.trim_start();
+            if let Some(rest) = body.strip_prefix('▲')
+                && !rest
+                    .trim()
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_digit() || ('０'..='９').contains(&ch))
+            {
+                let offset = line.len() - body.len();
+                line.replace_range(offset..offset + '▲'.len_utf8(), NEUTRAL);
+            }
+        }
+        start = end + 1;
+    }
+}
+
+/// 伏せ字（＊●〇○×■□の2字以上、半角の「*」の並び）か数字のすぐあとの「-」は、区切りで符号ではない。
+fn separator_before(head: &str) -> bool {
+    let mut previous = head.chars().rev();
+    match previous.next() {
+        Some(ch) if ch.is_ascii_digit() || ('０'..='９').contains(&ch) => true,
+        Some(ch) if "＊*●〇○×■□".contains(ch) => {
+            previous.next().is_some_and(|ch| "＊*●〇○×■□".contains(ch))
+        }
+        _ => false,
+    }
+}
+
+/// 午前・午後、「半」、「18:00」を「18時」「17時30分」の形にそろえた本文。
+fn unified_times(text: &str) -> String {
+    clock_hours(&half_hours(&twenty_four_hour(text))).into_owned()
+}
+
 pub(crate) fn numbers(text: &str) -> Vec<String> {
+    let text = unified_times(text);
+    let text = triangle_signs(&text);
+    let text = text.as_ref();
     let mut found = Vec::new();
     for found_match in NUMBER.find_iter(text) {
         let head = &text[..found_match.start()];
+        let mut value = found_match.as_str();
+        // 「090-1234」「090-****-5678」の「-」は区切り。符号を外した数として比べる。
+        if value.starts_with(['-', '−', '－']) && separator_before(head) {
+            value = &value[value.chars().next().map_or(0, char::len_utf8)..];
+        }
         // 「p<0.05」の「p」のように、比較の記号の前の英字は識別子の一部ではない。
-        let starts_with_sign = found_match
-            .as_str()
-            .starts_with(['<', '>', '＜', '＞', '≦', '≧', '≤', '≥']);
+        let starts_with_sign = value.starts_with(['<', '>', '＜', '＞', '≦', '≧', '≤', '≥']);
         let preceded_by_ascii = !starts_with_sign
+            && value.len() == found_match.as_str().len()
             && head
                 .chars()
                 .next_back()
@@ -83,7 +255,7 @@ pub(crate) fn numbers(text: &str) -> Vec<String> {
         let bracketed = (head.ends_with('[') || head.ends_with("[^"))
             && text[found_match.end()..].starts_with(']');
         if !preceded_by_ascii && !bracketed {
-            found.push(normalize_number(found_match.as_str()));
+            found.push(normalize_number(value));
         }
     }
     found.extend(
@@ -100,24 +272,78 @@ pub(crate) fn numbers(text: &str) -> Vec<String> {
     found
 }
 
+/// 文ごとに重ねずに数えた値。同じ文の中の繰り返しは1つ、別の文の同じ値は別に数える。
+fn per_unit_numbers(units: &[&Unit]) -> Vec<String> {
+    units
+        .iter()
+        .flat_map(|unit| distinct(numbers(&unit.text)))
+        .collect()
+}
+
+/// 別々の文にあった同じ値のうち、対応した文の組の中で消えた値。
+/// 「定例会議は午後2時に始まります。製品説明会は午後2時に始まります。」の片方から時刻を消すと、
+/// 値の種類だけを比べる照合では、残った14時が両方の文の値を打ち消してしまう。
+/// 1つの文にまとめた書き換え（受付は午後2時、開始も午後2時です。→ 受付と開始は14時です。）は、
+/// 組の中で値が残るので数えない。
+fn dropped_in_pairs(
+    before: &[&Unit],
+    after: &[&Unit],
+    pairs: &[UnitPair<'_>],
+    lost: &[String],
+) -> Vec<String> {
+    let (unit_lost, _) = multiset_diff(&per_unit_numbers(before), &per_unit_numbers(after));
+    let mut dropped = Vec::new();
+    for value in distinct(unit_lost) {
+        if lost.contains(&value) {
+            continue;
+        }
+        let in_pair = pairs.iter().any(|(old, new)| {
+            numbers(&old.text).contains(&value)
+                && !new.iter().any(|unit| numbers(&unit.text).contains(&value))
+        });
+        if in_pair {
+            dropped.push(value);
+        }
+    }
+    dropped
+}
+
+/// 対応した文の組。変更前の文と、それに対応づけた変更後の文（分割なら複数）。
+pub(super) type UnitPair<'a> = (&'a Unit, Vec<&'a Unit>);
+
 pub(super) fn number_findings(
     before: &[&Unit],
     after: &[&Unit],
+    pairs: &[UnitPair<'_>],
     document_values: &DocumentValues,
     findings: &mut Vec<DiffFinding>,
 ) {
-    let (lost, added) = multiset_diff(
-        &distinct(numbers(&block_text(before))),
-        &distinct(numbers(&block_text(after))),
+    let (before_text, after_text) = (block_text(before), block_text(after));
+    let (mut lost, added) = multiset_diff(
+        &distinct(numbers(&before_text)),
+        &distinct(numbers(&after_text)),
     );
-    let lost = lost
+    let dropped = dropped_in_pairs(before, after, pairs, &lost);
+    lost.extend(dropped);
+    findings.extend(time_role_finding(before, after));
+    // 文書全体で同じ値の数が減っていなければ、別の文へ移した値とみなす。変えていない文に
+    // 同じ値が残っていても（会議は午後2時 を消し、別の文の14時が残る）、文書全体で減った値は消えた値として示す。
+    // 増えた値は、変更前の文書のどこかにあれば、既にある値を繰り返しただけとみなす。
+    let count = |values: &BTreeMap<String, usize>, value: &str| {
+        values.get(value).copied().unwrap_or_default()
+    };
+    let mut lost = lost
         .into_iter()
-        .filter(|value| !document_values.numbers_after.contains(value))
+        .filter(|value| {
+            count(&document_values.numbers_after, value)
+                < count(&document_values.numbers_before, value)
+        })
         .collect::<Vec<_>>();
-    let added = added
+    let mut added = added
         .into_iter()
-        .filter(|value| !document_values.numbers_before.contains(value))
+        .filter(|value| count(&document_values.numbers_before, value) == 0)
         .collect::<Vec<_>>();
+    drop_restated_pairs(&mut lost, &mut added, &before_text, &after_text);
     // 「30日」→「30日間」のように「間」の有無だけが違う場合は、同じ期間の言い換えが多いので info にする。
     // 「3日」は日付とも読めるため、同じ値とはみなさない。
     let periods = |values: &[String]| {
@@ -145,6 +371,203 @@ pub(super) fn number_findings(
             format!("数値や単位の表現が変わりました。消えた値: {lost} / 増えた値: {added}。{note}")
         },
     ));
+}
+
+// 時刻。午前・午後と「:」をそろえた本文で、「3時間」「14時点」のような期間や時点の語は外す。
+static TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:^|[^0-9０-９.．])([0-9０-９]{1,2})[ \t]*時(?:([0-9０-９]{1,2})分)?(間|点|代|期)?",
+    )
+    .expect("valid time regex")
+});
+// 表示に使う、原文のままの時刻。
+static RAW_TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:午前|午後)?[0-9０-９]{1,2}(?:[ \t]*時(?:[0-9０-９]{1,2}分|半)?|[:：][0-9０-９]{2})",
+    )
+    .expect("valid raw time regex")
+});
+// 時刻の役目を1語で決める語。語は字の並びで見る（始まります、開始、締め切ります）。
+const START_WORDS: &[&str] = &["始ま", "開始", "開場", "スタート"];
+const END_WORDS: &[&str] = &["終わ", "終了", "締切", "締め切", "〆切", "期限", "閉店"];
+// 時刻のすぐあとの「から」「まで」。役目の手がかりとしては弱いので、停止や否定のない文でだけ数える。
+static WEAK_ROLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"時(?:[0-9０-９]{1,2}分)?(?:頃|ごろ)?(から|まで)").expect("valid weak role regex")
+});
+const STOP_WORDS: &[&str] = &["停止", "中止", "休止", "休業", "閉鎖", "不可"];
+
+fn times(text: &str) -> Vec<String> {
+    let text = unified_times(text);
+    TIME.captures_iter(&text)
+        .filter(|captures| captures.get(3).is_none())
+        .map(|captures| {
+            let hour = normalize_number(&captures[1]);
+            let hour = hour.trim_start_matches('0');
+            let hour = if hour.is_empty() { "0" } else { hour };
+            match captures.get(2) {
+                Some(minute) if normalize_number(minute.as_str()) != "00" => {
+                    format!("{hour}時{}分", normalize_number(minute.as_str()))
+                }
+                _ => format!("{hour}時"),
+            }
+        })
+        .collect()
+}
+
+/// 時刻が始まりか終わりか（役目、強い語で決まったか）。始まりと終わりの両方の手がかりがある文は決めない。
+fn time_role(unit: &Unit) -> Option<(&'static str, bool)> {
+    let has = |words: &[&str]| words.iter().any(|word| unit.text.contains(word));
+    let decide = |start: bool, end: bool| match (start, end) {
+        (true, false) => Some("始まり"),
+        (false, true) => Some("終わり"),
+        _ => None,
+    };
+    let (start, end) = (has(START_WORDS), has(END_WORDS));
+    if start || end {
+        return decide(start, end).map(|role| (role, true));
+    }
+    // 「午後5時から受付を停止します」「15時から使えません」の「から」は始まりの時刻ではない。
+    let negated = unit.tokens.iter().any(|token| {
+        matches!(token.pos(0), "助動詞" | "形容詞")
+            && matches!(token.dictionary_form(), "ない" | "無い" | "ぬ" | "ず")
+    });
+    if negated || has(STOP_WORDS) {
+        return None;
+    }
+    let text = unified_times(&unit.text);
+    let weak = WEAK_ROLE
+        .captures_iter(&text)
+        .map(|captures| captures[1].to_owned())
+        .collect::<Vec<_>>();
+    decide(
+        weak.iter().any(|word| word == "から"),
+        weak.iter().any(|word| word == "まで"),
+    )
+    .map(|role| (role, false))
+}
+
+/// 時刻が1つずつの書き換えで、24時制で同じ値のまま、始まりの時刻が終わりの時刻に（またはその逆に）
+/// 変わったもの（会議は午後2時に始まります。→ 会議の資料の締切は14時です。）。
+/// 弱い手がかり（から・まで）どうしの食い違いは言い換えのことが多いので、片方が強い語で決まったときだけ示す。
+fn time_role_finding(before: &[&Unit], after: &[&Unit]) -> Option<DiffFinding> {
+    fn single<'a>(units: &[&'a Unit]) -> Option<(&'a Unit, String)> {
+        let mut found = units
+            .iter()
+            .flat_map(|unit| times(&unit.text).into_iter().map(move |time| (*unit, time)));
+        match (found.next(), found.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+    let ((old_unit, old_time), (new_unit, new_time)) = (single(before)?, single(after)?);
+    if old_time != new_time {
+        return None;
+    }
+    let ((old_role, old_strong), (new_role, new_strong)) =
+        (time_role(old_unit)?, time_role(new_unit)?);
+    if old_role == new_role || !(old_strong || new_strong) {
+        return None;
+    }
+    let raw = |unit: &Unit| {
+        RAW_TIME
+            .find(&unit.text)
+            .map_or_else(|| old_time.clone(), |found| found.as_str().to_owned())
+    };
+    Some(finding(
+        "number_changed",
+        "warn",
+        &[old_unit],
+        &[new_unit],
+        format!(
+            "時刻「{}」が「{old_role}」の時刻から、「{}」の「{new_role}」の時刻に変わりました。値が同じでも、始まりと終わりのどちらの時刻かが原文と同じか確認してください。",
+            raw(old_unit),
+            raw(new_unit)
+        ),
+    ))
+}
+
+// 符号を語で言い換えたとみなす、負の向きの語（▲3% → 3%減、▲120万円 → 120万円の赤字）。
+static NEGATIVE_DIRECTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"減|下落|低下|下が|下回|赤字|不足|割引|値引|マイナス|損失|目減り")
+        .expect("valid negative direction regex")
+});
+// 境目の語。同じ向きの「以上」と「超」、「以下」と「未満」の行き来は境目の検査（boundary_changed）で示す。
+const BOUNDARY_QUALIFIERS: [(&str, &str); 4] = [
+    ("以上", "下限"),
+    ("超", "下限"),
+    ("以下", "上限"),
+    ("未満", "上限"),
+];
+// 数のすぐあとの境目の動詞（2秒を超えたら、8GBを超えない、上限に達する）。
+// 打ち消しと禁止の「超えない」「超えてはいけない」は、その値を含む上限として読む。
+static BOUNDARY_VERB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:を|が|に|も)?(?:",
+        r"(?P<upper>(?:超え|越え)(?:ない|ず|ぬ|ません|ては(?:いけ|なら|だめ|駄目)|られな|られません|ること(?:の|は|が)?(?:な|あり(?:得|え|ません)|ございません))|下回)",
+        r"|(?P<lower>超え|越え|超す|上回|達))",
+    ))
+    .expect("valid boundary verb regex")
+});
+
+fn boundary_side(value: &str) -> (&str, Option<&'static str>) {
+    BOUNDARY_QUALIFIERS
+        .iter()
+        .find_map(|(word, side)| value.strip_suffix(word).map(|base| (base, Some(*side))))
+        .unwrap_or((value, None))
+}
+
+/// 値の変化ではない言い直しを、消えた値と増えた値の組から外す。
+/// - 境目の語だけが違う同じ値（18歳未満 → 18歳以下、2秒を超えたら → 2秒以上なら、8GBを超えない → 8GB以下）。
+///   向きの逆転（以上 → 以下）は値の変化として残す。
+/// - ▲・△の符号を負の向きの語で言い直した値（▲3% → 3%減）。
+fn drop_restated_pairs(
+    lost: &mut Vec<String>,
+    added: &mut Vec<String>,
+    before_text: &str,
+    after_text: &str,
+) {
+    // 値のすぐあとの境目の動詞が示す向き。
+    let verb_side = |text: &str, value: &str| {
+        let text = normalize_number(text);
+        text.match_indices(value).find_map(|(index, _)| {
+            BOUNDARY_VERB
+                .captures(&text[index + value.len()..])
+                .map(|captures| {
+                    if captures.name("upper").is_some() {
+                        "上限"
+                    } else {
+                        "下限"
+                    }
+                })
+        })
+    };
+    let negative_words = |text: &str| NEGATIVE_DIRECTION.find_iter(text).count();
+    let restated = |old: &str, new: &str| {
+        let ((old_base, old_side), (new_base, new_side)) = (boundary_side(old), boundary_side(new));
+        let boundary = old_base == new_base
+            && match (old_side, new_side) {
+                (Some(old_side), Some(new_side)) => old_side == new_side,
+                (None, Some(new_side)) => verb_side(before_text, old) == Some(new_side),
+                (Some(old_side), None) => verb_side(after_text, new) == Some(old_side),
+                (None, None) => false,
+            };
+        let sign = |signed: &str, plain: &str, signed_text: &str, plain_text: &str| {
+            signed.strip_prefix('-') == Some(plain)
+                && negative_words(plain_text) > negative_words(signed_text)
+        };
+        boundary
+            || sign(old, new, before_text, after_text)
+            || sign(new, old, after_text, before_text)
+    };
+    let mut index = 0;
+    while index < lost.len() {
+        if let Some(position) = added.iter().position(|new| restated(&lost[index], new)) {
+            lost.remove(index);
+            added.remove(position);
+        } else {
+            index += 1;
+        }
+    }
 }
 
 // 識別子。コード片、URL、英数字の語を大文字小文字を区別して比べる。

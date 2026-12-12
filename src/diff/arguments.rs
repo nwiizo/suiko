@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::units::Unit;
+use super::units::{Unit, referent};
 use super::{DiffFinding, DocumentValues, finding, item_change, join_items};
 use crate::lint::FORMAL_NOUNS;
 use crate::morphology::Morpheme;
@@ -131,11 +131,15 @@ pub(super) fn subject_added_findings(
     after: &[&Unit],
     findings: &mut Vec<DiffFinding>,
 ) {
-    let known = noun_forms(before);
+    // 同じ相手の言い換え（当社 → 弊社）は増えた主語に数えない。
+    let known = noun_forms(before)
+        .iter()
+        .map(|form| referent(form).to_owned())
+        .collect::<HashSet<_>>();
     let mut added = Vec::<String>::new();
     for unit in after {
         for subject in case_arguments(&unit.tokens).0 {
-            if !known.contains(&subject.form)
+            if !known.contains(referent(&subject.form))
                 && is_agent_like(&unit.tokens, &subject)
                 && !added.contains(&subject.surface)
             {

@@ -403,3 +403,49 @@ fn the_same_material_given_twice_is_checked_once_with_a_warning() {
         .count();
     assert_eq!(caveats, 1, "{materials}");
 }
+
+/// `[[paths]]`で決めた種類は記録の`options`に残り、設定で外した件数は記録の`report`に足さない。
+/// どちらも追加前の記録と同じ形のため、追加前の記録も`verify --replay`で照合できる。
+#[test]
+fn check_records_path_settings_and_replays_records_without_suppression_counts() {
+    let dir = drafts();
+    fs::write(
+        dir.path().join("final.md"),
+        "設定を、保存することができます。失敗時だけ最大3回再試行できます。\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".suiko.toml"),
+        "version = 1\ndisabled_rules = ['translationese_morph']\n\n[[paths]]\nglob = 'final.md'\ndoc_type = 'slides'\n",
+    )
+    .unwrap();
+    let result = check(&dir, &[]);
+    assert_eq!(result["check"]["options"]["doc_type"], "slides");
+    assert!(result["check"]["options"]["genre"].is_null());
+    let stats = &result["check"]["report"]["lint"]["stats"];
+    assert_eq!(stats["doc_type"], "slides");
+    assert_eq!(stats["genre"], "tech");
+    assert!(stats.get("suppressed_by_config").is_none(), "{stats}");
+    assert_eq!(verify(&dir, &["--replay"], 0)["status"], "current");
+
+    // 追加前の記録（`doc_type`のない`options`）を、同じ設定で作り直して照合する。
+    fs::write(
+        dir.path().join(".suiko.toml"),
+        "version = 1\ndisabled_rules = ['translationese_morph']\n",
+    )
+    .unwrap();
+    check(&dir, &[]);
+    let path = dir.path().join("final.md.suiko-check.json");
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let options = stored["record"]["options"].as_object().unwrap();
+    assert_eq!(
+        options.keys().collect::<Vec<_>>(),
+        ["experimental", "fail_on", "genre"]
+    );
+    assert!(
+        stored["record"]["report"]["lint"]["stats"]
+            .get("suppressed_by_config")
+            .is_none()
+    );
+    assert_eq!(verify(&dir, &["--replay"], 0)["status"], "current");
+}
