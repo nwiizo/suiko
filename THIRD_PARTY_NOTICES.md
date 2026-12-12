@@ -63,6 +63,16 @@ matching and non-matching forms of the topic checks (`person_swapped`,
 strength (`obligation_changed`), the addressee and scope of guarantees
 (`promise_added`), the ▲/△ sign, masked numbers, and minute-zero times.
 
+From yomiyasu 3.5.0 and 3.5.1 (`f0b626f`), it reimplements, without copying
+code, the cases fixed in `scripts/yomiyasu_diff.py` and checked in
+`tests/test_v350_meridiem.py` and `tests/test_v350_guarantee.py`: item names
+with wider shapes for time swaps, swaps across merged or split sentences,
+start and end roles of times, a time lost from one of two sentences, 「半」 as
+thirty minutes, continuity and no-cost assurances as guarantees with one-to-one
+matching, and the customer-to-user change of the guarantee target.
+`outline --paragraphs --review` follows the coverage check of
+`skills/critical-thinking/scripts/coverage.py` in coji/natural-japanese.
+
 `outline --paragraphs` and `terms --calques` adapt the units and word shapes
 of `paragraphs.py` and `calques.py` in coji/natural-japanese
 (`skills/natural-japanese/scripts/`), under the coji license above. The

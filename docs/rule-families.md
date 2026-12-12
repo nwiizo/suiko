@@ -153,4 +153,12 @@ W0〜W7を実装した。値はsuiko-evalの[実行比較](https://github.com/nw
 | 段落ごとの確認用の表 | natural-japanese `paragraphs.py` | `outline --paragraphs`（規則ではない） |
 | 場所にたとえた名詞と、機械の処理に当てた動詞 | natural-japanese `calques.py` | `terms --calques`（規則ではない）。`lint`の規則にすると評価コーパスの37/109ファイルに付いたため、元と同じ一覧にした |
 
-入れていないもの: yomiyasuの任意のフックと、保証の言い方の一部は未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。
+2026-12-12に、yomiyasu 3.5.0・3.5.1の試験の組で外れた形と、natural-japaneseの検証の手順を足した。
+
+| 取り込んだ性質 | 元 | Suikoの族と規則 |
+|---|---|---|
+| 時刻の入れ替わり（広い形の項目の名前、文をまとめる・分ける推敲）、始まりと終わりの役、片方の文から消えた時刻、「半」 | yomiyasu diffの3.5.0 | 照合。新しい分類は足さず、`value_swapped`・`number_changed`を広げた |
+| 継続利用・費用なし・据え置きの保証、原文の句との1対1の対応、客から使う人への相手の替わり | yomiyasu diffの3.5.0 | 照合。`promise_added`の拡張 |
+| 段落ごとの確認を書き終えたか | natural-japanese critical-thinkingの`coverage.py` | `outline --paragraphs --review`（規則ではない） |
+
+入れていないもの: yomiyasuの任意のフックと、誓いの中身の比べは未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。
