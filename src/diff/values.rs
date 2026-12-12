@@ -18,7 +18,8 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:[<>＜＞≦≧≤≥]=?[ \t]*)?",
         r"(?:約|およそ|おおよそ|最大|最小|最低|最高|最長|最短|少なくとも|せいぜい|合計|延べ)?",
         // 「3時間」は期間。「15時30分」は時と分を一つの値として照合する。
-        r"(?:[0-9０-９]+[ \t]*時間|(?:午[前後])?[0-9０-９]{1,2}時(?:[0-9０-９]{1,2}分)?|",
+        r"(?:[0-9０-９]+[ \t　]*時間|",
+        r"(?:午[前後])?[0-9０-９]{1,2}[ \t　]*時(?:[ \t　]*[0-9０-９]{1,2}[ \t　]*分)?|",
         r"[-−－+＋]?[0-9０-９][0-9０-９,，]*(?:[.．][0-9０-９]+)*",
         r"(?:[万億兆])?",
         r"(?:[ \t]*(?:[%％‰]|[A-Za-z]{1,4}|週間|時間|日間|年間|か月|カ月|ヶ月|ヵ月|回目|件目|番目|文字|ページ|か所|カ所|ヶ所|箇所|段階|種類|世代|件|回|人|名|日|年|月|週|分|秒|倍|割|円|個|つ|本|枚|台|行|桁|字|語|頁|章|節|点|社|番|位|歳|度|期))?",
@@ -40,7 +41,7 @@ static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
 
 fn normalize_number(text: &str) -> String {
     text.chars()
-        .filter(|ch| !matches!(ch, ',' | '，' | ' ' | '\t'))
+        .filter(|ch| !matches!(ch, ',' | '，' | ' ' | '　' | '\t'))
         .map(|ch| match ch {
             '０'..='９' => char::from_u32(ch as u32 - '０' as u32 + '0' as u32).unwrap_or(ch),
             '．' => '.',
@@ -96,8 +97,9 @@ pub(crate) fn is_clock_period(text: &str, token: &crate::morphology::Morpheme) -
 }
 
 // 「5時半」。「17時30分」と書き直しただけの推敲を、30分が増えた変化として数えない。「1時間半」は期間なので外れる。
-static HALF_HOUR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([0-9０-９]{1,2})時半").expect("valid half-hour regex"));
+static HALF_HOUR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([0-9０-９]{1,2})[ \t　]*時[ \t　]*半").expect("valid half-hour regex")
+});
 
 fn half_hours(text: &str) -> std::borrow::Cow<'_, str> {
     HALF_HOUR.replace_all(text, "${1}時30分")
