@@ -288,11 +288,28 @@ fn analyze_region(
     if kept_before.is_empty() || kept_after.is_empty() {
         return;
     }
+    let pairs = before
+        .iter()
+        .enumerate()
+        .filter_map(|(b_index, b_unit)| {
+            let group = claimed_by
+                .iter()
+                .zip(after)
+                .filter(|(claimed, _)| **claimed == Some(b_index))
+                .map(|(_, a_unit)| *a_unit)
+                .collect::<Vec<_>>();
+            (!group.is_empty()).then_some((*b_unit, group))
+        })
+        .collect::<Vec<_>>();
     person_swap_findings(&kept_before, &kept_after, findings);
     negation_move_findings(&kept_before, &kept_after, findings);
+    // 文を分けた・まとめた書き換えでは、項目と値の組が文をまたぐので、領域の文全体で比べる。
+    if kept_before.len() > 1 || kept_after.len() > 1 {
+        value_swap_findings(&kept_before, &kept_after, findings);
+    }
     feeling_findings(&kept_before, &kept_after, findings);
     promise_findings(&kept_before, &kept_after, findings);
-    number_findings(&kept_before, &kept_after, document_values, findings);
+    number_findings(&kept_before, &kept_after, &pairs, document_values, findings);
     certainty_findings(&kept_before, &kept_after, findings);
     frequency_findings(&kept_before, &kept_after, findings);
     condition_findings(&kept_before, &kept_after, findings);
@@ -469,7 +486,7 @@ fn pair_findings(
         if swapped.is_none() {
             role_swap_findings(b_unit, first_unit, findings);
         }
-        value_swap_findings(b_unit, first_unit, findings);
+        value_swap_findings(&[b_unit], &[first_unit], findings);
         if let Some((subject, object)) = swapped {
             findings.push(finding(
                 "subject_object_swapped",

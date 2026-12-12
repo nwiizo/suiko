@@ -7,7 +7,8 @@ use regex::Regex;
 
 use super::units::{URL, Unit};
 use super::{
-    DiffFinding, DocumentValues, block_raw, block_text, distinct, item_change, multiset_diff,
+    DiffFinding, DocumentValues, block_raw, block_text, distinct, finding, item_change,
+    multiset_diff,
 };
 use crate::text::inline_code_ranges;
 
@@ -83,6 +84,14 @@ fn twenty_four_hour(text: &str) -> std::borrow::Cow<'_, str> {
             _ => captures[0].to_owned(),
         }
     })
+}
+
+// 「5時半」。「17時30分」と書き直しただけの推敲を、30分が増えた変化として数えない。「1時間半」は期間なので外れる。
+static HALF_HOUR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([0-9０-９]{1,2})時半").expect("valid half-hour regex"));
+
+fn half_hours(text: &str) -> std::borrow::Cow<'_, str> {
+    HALF_HOUR.replace_all(text, "${1}時30分")
 }
 
 // 「18:00」「9:30」の時刻。分が0の時刻は「18時」と同じ値にそろえる。「18:00:00」と比（16:9）は外す。
@@ -217,9 +226,13 @@ fn separator_before(head: &str) -> bool {
     }
 }
 
+/// 午前・午後、「半」、「18:00」を「18時」「17時30分」の形にそろえた本文。
+fn unified_times(text: &str) -> String {
+    clock_hours(&half_hours(&twenty_four_hour(text))).into_owned()
+}
+
 pub(crate) fn numbers(text: &str) -> Vec<String> {
-    let text = twenty_four_hour(text);
-    let text = clock_hours(&text);
+    let text = unified_times(text);
     let text = triangle_signs(&text);
     let text = text.as_ref();
     let mut found = Vec::new();
@@ -259,17 +272,60 @@ pub(crate) fn numbers(text: &str) -> Vec<String> {
     found
 }
 
+/// 文ごとに重ねずに数えた値。同じ文の中の繰り返しは1つ、別の文の同じ値は別に数える。
+fn per_unit_numbers(units: &[&Unit]) -> Vec<String> {
+    units
+        .iter()
+        .flat_map(|unit| distinct(numbers(&unit.text)))
+        .collect()
+}
+
+/// 別々の文にあった同じ値のうち、対応した文の組の中で消えた値。
+/// 「定例会議は午後2時に始まります。製品説明会は午後2時に始まります。」の片方から時刻を消すと、
+/// 値の種類だけを比べる照合では、残った14時が両方の文の値を打ち消してしまう。
+/// 1つの文にまとめた書き換え（受付は午後2時、開始も午後2時です。→ 受付と開始は14時です。）は、
+/// 組の中で値が残るので数えない。
+fn dropped_in_pairs(
+    before: &[&Unit],
+    after: &[&Unit],
+    pairs: &[UnitPair<'_>],
+    lost: &[String],
+) -> Vec<String> {
+    let (unit_lost, _) = multiset_diff(&per_unit_numbers(before), &per_unit_numbers(after));
+    let mut dropped = Vec::new();
+    for value in distinct(unit_lost) {
+        if lost.contains(&value) {
+            continue;
+        }
+        let in_pair = pairs.iter().any(|(old, new)| {
+            numbers(&old.text).contains(&value)
+                && !new.iter().any(|unit| numbers(&unit.text).contains(&value))
+        });
+        if in_pair {
+            dropped.push(value);
+        }
+    }
+    dropped
+}
+
+/// 対応した文の組。変更前の文と、それに対応づけた変更後の文（分割なら複数）。
+pub(super) type UnitPair<'a> = (&'a Unit, Vec<&'a Unit>);
+
 pub(super) fn number_findings(
     before: &[&Unit],
     after: &[&Unit],
+    pairs: &[UnitPair<'_>],
     document_values: &DocumentValues,
     findings: &mut Vec<DiffFinding>,
 ) {
     let (before_text, after_text) = (block_text(before), block_text(after));
-    let (lost, added) = multiset_diff(
+    let (mut lost, added) = multiset_diff(
         &distinct(numbers(&before_text)),
         &distinct(numbers(&after_text)),
     );
+    let dropped = dropped_in_pairs(before, after, pairs, &lost);
+    lost.extend(dropped);
+    findings.extend(time_role_finding(before, after));
     // 文書全体で同じ値の数が減っていなければ、別の文へ移した値とみなす。変えていない文に
     // 同じ値が残っていても（会議は午後2時 を消し、別の文の14時が残る）、文書全体で減った値は消えた値として示す。
     // 増えた値は、変更前の文書のどこかにあれば、既にある値を繰り返しただけとみなす。
@@ -315,6 +371,119 @@ pub(super) fn number_findings(
             format!("数値や単位の表現が変わりました。消えた値: {lost} / 増えた値: {added}。{note}")
         },
     ));
+}
+
+// 時刻。午前・午後と「:」をそろえた本文で、「3時間」「14時点」のような期間や時点の語は外す。
+static TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:^|[^0-9０-９.．])([0-9０-９]{1,2})[ \t]*時(?:([0-9０-９]{1,2})分)?(間|点|代|期)?",
+    )
+    .expect("valid time regex")
+});
+// 表示に使う、原文のままの時刻。
+static RAW_TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:午前|午後)?[0-9０-９]{1,2}(?:[ \t]*時(?:[0-9０-９]{1,2}分|半)?|[:：][0-9０-９]{2})",
+    )
+    .expect("valid raw time regex")
+});
+// 時刻の役目を1語で決める語。語は字の並びで見る（始まります、開始、締め切ります）。
+const START_WORDS: &[&str] = &["始ま", "開始", "開場", "スタート"];
+const END_WORDS: &[&str] = &["終わ", "終了", "締切", "締め切", "〆切", "期限", "閉店"];
+// 時刻のすぐあとの「から」「まで」。役目の手がかりとしては弱いので、停止や否定のない文でだけ数える。
+static WEAK_ROLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"時(?:[0-9０-９]{1,2}分)?(?:頃|ごろ)?(から|まで)").expect("valid weak role regex")
+});
+const STOP_WORDS: &[&str] = &["停止", "中止", "休止", "休業", "閉鎖", "不可"];
+
+fn times(text: &str) -> Vec<String> {
+    let text = unified_times(text);
+    TIME.captures_iter(&text)
+        .filter(|captures| captures.get(3).is_none())
+        .map(|captures| {
+            let hour = normalize_number(&captures[1]);
+            let hour = hour.trim_start_matches('0');
+            let hour = if hour.is_empty() { "0" } else { hour };
+            match captures.get(2) {
+                Some(minute) if normalize_number(minute.as_str()) != "00" => {
+                    format!("{hour}時{}分", normalize_number(minute.as_str()))
+                }
+                _ => format!("{hour}時"),
+            }
+        })
+        .collect()
+}
+
+/// 時刻が始まりか終わりか（役目、強い語で決まったか）。始まりと終わりの両方の手がかりがある文は決めない。
+fn time_role(unit: &Unit) -> Option<(&'static str, bool)> {
+    let has = |words: &[&str]| words.iter().any(|word| unit.text.contains(word));
+    let decide = |start: bool, end: bool| match (start, end) {
+        (true, false) => Some("始まり"),
+        (false, true) => Some("終わり"),
+        _ => None,
+    };
+    let (start, end) = (has(START_WORDS), has(END_WORDS));
+    if start || end {
+        return decide(start, end).map(|role| (role, true));
+    }
+    // 「午後5時から受付を停止します」「15時から使えません」の「から」は始まりの時刻ではない。
+    let negated = unit.tokens.iter().any(|token| {
+        matches!(token.pos(0), "助動詞" | "形容詞")
+            && matches!(token.dictionary_form(), "ない" | "無い" | "ぬ" | "ず")
+    });
+    if negated || has(STOP_WORDS) {
+        return None;
+    }
+    let text = unified_times(&unit.text);
+    let weak = WEAK_ROLE
+        .captures_iter(&text)
+        .map(|captures| captures[1].to_owned())
+        .collect::<Vec<_>>();
+    decide(
+        weak.iter().any(|word| word == "から"),
+        weak.iter().any(|word| word == "まで"),
+    )
+    .map(|role| (role, false))
+}
+
+/// 時刻が1つずつの書き換えで、24時制で同じ値のまま、始まりの時刻が終わりの時刻に（またはその逆に）
+/// 変わったもの（会議は午後2時に始まります。→ 会議の資料の締切は14時です。）。
+/// 弱い手がかり（から・まで）どうしの食い違いは言い換えのことが多いので、片方が強い語で決まったときだけ示す。
+fn time_role_finding(before: &[&Unit], after: &[&Unit]) -> Option<DiffFinding> {
+    fn single<'a>(units: &[&'a Unit]) -> Option<(&'a Unit, String)> {
+        let mut found = units
+            .iter()
+            .flat_map(|unit| times(&unit.text).into_iter().map(move |time| (*unit, time)));
+        match (found.next(), found.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+    let ((old_unit, old_time), (new_unit, new_time)) = (single(before)?, single(after)?);
+    if old_time != new_time {
+        return None;
+    }
+    let ((old_role, old_strong), (new_role, new_strong)) =
+        (time_role(old_unit)?, time_role(new_unit)?);
+    if old_role == new_role || !(old_strong || new_strong) {
+        return None;
+    }
+    let raw = |unit: &Unit| {
+        RAW_TIME
+            .find(&unit.text)
+            .map_or_else(|| old_time.clone(), |found| found.as_str().to_owned())
+    };
+    Some(finding(
+        "number_changed",
+        "warn",
+        &[old_unit],
+        &[new_unit],
+        format!(
+            "時刻「{}」が「{old_role}」の時刻から、「{}」の「{new_role}」の時刻に変わりました。値が同じでも、始まりと終わりのどちらの時刻かが原文と同じか確認してください。",
+            raw(old_unit),
+            raw(new_unit)
+        ),
+    ))
 }
 
 // 符号を語で言い換えたとみなす、負の向きの語（▲3% → 3%減、▲120万円 → 120万円の赤字）。

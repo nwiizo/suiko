@@ -137,6 +137,145 @@ const GUARANTEE_SCOPES: &[(&str, &str)] = &[
     ("無条件", "無条件"),
 ];
 
+// 費用の語。「無料」と同じく、相手に費用がかからないと請け合う句の中心になる。
+const COST_WORDS: &[&str] = &[
+    "費用",
+    "料金",
+    "代金",
+    "手数料",
+    "利用料",
+    "使用料",
+    "追加料金",
+    "会費",
+    "年会費",
+    "月会費",
+    "違約金",
+    "解約金",
+    "送料",
+];
+// 費用の語のあとで打ち消すと「費用がかからない」になる動詞。
+const COST_VERBS: &[&str] = &[
+    "発生",
+    "掛かる",
+    "かかる",
+    "生じる",
+    "請求",
+    "必要",
+    "要る",
+    "頂く",
+    "いただく",
+];
+// 価格の語。「変わりません」「上がりません」と続くと、値上げしない約束になる。
+const PRICE_WORDS: &[&str] = &[
+    "価格",
+    "料金",
+    "値段",
+    "月額",
+    "利用料",
+    "使用料",
+    "代金",
+    "費用",
+];
+
+/// 句の語のあと、読点・句点までの語（長い節を越えないよう10語まで）。
+fn clause_after(tokens: &[Morpheme], index: usize) -> &[Morpheme] {
+    let rest = &tokens[(index + 1).min(tokens.len())..];
+    let end = rest
+        .iter()
+        .take(10)
+        .position(|token| token.pos(0) == "補助記号")
+        .unwrap_or_else(|| rest.len().min(10));
+    &rest[..end]
+}
+
+fn negates(token: &Morpheme) -> bool {
+    matches!(token.pos(0), "助動詞" | "形容詞")
+        && matches!(token.dictionary_form(), "ない" | "無い" | "ぬ" | "ず")
+}
+
+/// 引き続き使えること、費用がかからないこと、値上げしないことを請け合う句の位置と種類。
+/// 「保証します」と書かなくても、相手が受け取る利益を約束する句なので、相手や範囲を替えると約束の中身が変わる。
+/// 返す位置は句の始まり（追加の費用 の「追加」）。
+fn assurance_kind(tokens: &[Morpheme], index: usize) -> Option<(&'static str, usize)> {
+    let token = &tokens[index];
+    let form = token.normalized();
+    let after = clause_after(tokens, index);
+    let negated = after.iter().any(negates);
+    // 「引き続きご利用いただけます」「継続して使えます」。「引き続きよろしくお願いします」は使える約束ではない。
+    let continued = form == "引き続く"
+        || token.surface == "引き続き"
+        || (form == "継続"
+            && after
+                .first()
+                .is_some_and(|next| next.dictionary_form() == "する"));
+    if continued {
+        let used = after.iter().any(|token| {
+            let form = token.normalized();
+            form.contains("利用") || form.contains("使用") || matches!(form, "使う" | "使える")
+        });
+        return (used && !negated).then_some(("継続", index));
+    }
+    // 「追加の費用は発生しません」「料金はかかりません」「手数料は不要です」「追加料金なし」。
+    let cost = COST_WORDS.contains(&form)
+        || (token.pos(0) == "接尾辞" && matches!(form, "料" | "費" | "金"));
+    if cost {
+        let free = after
+            .iter()
+            .any(|token| matches!(token.normalized(), "不要" | "無し" | "なし"))
+            || (negated
+                && after
+                    .iter()
+                    .any(|token| COST_VERBS.contains(&token.normalized())));
+        if free {
+            // 費用の語の前の「追加の」「別途」は句の一部で、保証の相手ではない。
+            let extra = |position: usize| matches!(tokens[position].normalized(), "追加" | "別途");
+            let start = if index >= 2 && tokens[index - 1].surface == "の" && extra(index - 2) {
+                index - 2
+            } else if index >= 1 && extra(index - 1) {
+                index - 1
+            } else {
+                index
+            };
+            return Some(("無償", start));
+        }
+    }
+    // 「請求いたしません」「課金されません」。「費用を請求しません」は費用の語の句として1つに数える。
+    let cost_before = tokens[index.saturating_sub(3)..index]
+        .iter()
+        .any(|token| COST_WORDS.contains(&token.normalized()));
+    if matches!(form, "請求" | "課金") && negated && !cost_before {
+        return Some(("無償", index));
+    }
+    // 「無料でご利用いただけます」「無償です」。「無料プラン」のように名前の一部になった語は外す。
+    if matches!(form, "無料" | "無償")
+        && !negated
+        && tokens
+            .get(index + 1)
+            .is_none_or(|next| !matches!(next.pos(0), "名詞" | "接尾辞"))
+    {
+        return Some(("無償", index));
+    }
+    // 「値上げしません」「価格は据え置きます」「料金は変わりません」。
+    if form == "値上げ" && negated {
+        return Some(("据え置き", index));
+    }
+    if form == "据え置く" || form == "据え置き" {
+        return (!negated).then_some(("据え置き", index));
+    }
+    if PRICE_WORDS.contains(&form)
+        && negated
+        && after.iter().any(|token| {
+            matches!(
+                token.normalized(),
+                "変わる" | "変更" | "上がる" | "値上がり"
+            )
+        })
+    {
+        return Some(("据え置き", index));
+    }
+    None
+}
+
 /// 句の語の位置と種類。「保証します」「担保されます」「お約束いたします」「再発防止」「二度と」。
 fn guarantee_kind(tokens: &[Morpheme], index: usize) -> Option<&'static str> {
     let token = &tokens[index];
@@ -205,14 +344,21 @@ fn guarantees(units: &[&Unit]) -> Vec<Guarantee> {
             continue;
         }
         for index in 0..unit.tokens.len() {
-            let Some(kind) = guarantee_kind(&unit.tokens, index) else {
+            let Some((kind, start)) = guarantee_kind(&unit.tokens, index)
+                .map(|kind| (kind, index))
+                .or_else(|| assurance_kind(&unit.tokens, index))
+            else {
                 continue;
             };
-            let window = guarantee_window(&unit.tokens, index);
-            let mut words = Vec::new();
+            let window = guarantee_window(&unit.tokens, start);
+            // 名詞の並びを1語にする。ご・お と 様・さま・さん は外し、数は数値の検査に任せる。
+            // 空白は語の区切りにしない（Free Plus プラン を1語に読み、Free プラン と分ける）。
+            let mut phrases = Vec::<(String, bool)>::new();
             let mut phrase = String::new();
             for token in window {
-                // 名詞の並びを1語にする。ご・お と 様・さま・さん は外し、数は数値の検査に任せる。
+                if token.pos(0) == "空白" {
+                    continue;
+                }
                 let joins = matches!(token.pos(0), "名詞" | "接頭辞" | "接尾辞")
                     && token.pos(1) != "数詞"
                     && !matches!(
@@ -220,15 +366,28 @@ fn guarantees(units: &[&Unit]) -> Vec<Guarantee> {
                         "ご" | "御" | "お" | "様" | "さま" | "さん" | "殿"
                     );
                 if joins {
-                    phrase.push_str(token.normalized());
+                    // 英数字の語は表層のまま（Plus を プラス、A を a と読み替えない）。
+                    if token.surface.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+                        phrase.push_str(&token.surface);
+                    } else {
+                        phrase.push_str(token.normalized());
+                    }
                 } else if !phrase.is_empty() {
-                    words.push(referent(&phrase).to_owned());
-                    phrase.clear();
+                    // 「の」が続く語は相手を修飾する語で、保証の相手そのものではない。
+                    phrases.push((std::mem::take(&mut phrase), token.surface == "の"));
                 }
             }
             if !phrase.is_empty() {
-                words.push(referent(&phrase).to_owned());
+                phrases.push((phrase, false));
             }
+            let last = phrases.len().saturating_sub(1);
+            let words = phrases
+                .iter()
+                .enumerate()
+                .map(|(position, (phrase, modifier))| {
+                    target_word(phrase, position == last && !modifier)
+                })
+                .collect::<Vec<_>>();
             let mut scopes = BTreeSet::new();
             for (position, token) in window.iter().enumerate() {
                 let form = token.dictionary_form();
@@ -251,8 +410,8 @@ fn guarantees(units: &[&Unit]) -> Vec<Guarantee> {
                 scopes,
                 text: window
                     .iter()
+                    .chain(&unit.tokens[start..=index])
                     .map(|token| token.surface.as_str())
-                    .chain(std::iter::once(unit.tokens[index].surface.as_str()))
                     .collect::<String>()
                     .trim_start_matches(['、', ' '])
                     .to_owned(),
@@ -262,39 +421,134 @@ fn guarantees(units: &[&Unit]) -> Vec<Guarantee> {
     found
 }
 
+// 客を指す語と、使う人を指す語。保証の相手の語の全体がこれらのときは、客の側から使う人の側への
+// 言い換え（お客様は → ユーザーは）を相手の変化として示す。お客様は契約した相手、ユーザーは使う人全体で、
+// 約束の届く範囲が広がることがある。逆向き（ユーザーは → お客様は）は敬語を上げる推敲として扱う。
+const CUSTOMER_WORDS: &[&str] = &[
+    "顧客",
+    "御客様",
+    "お客様",
+    "お客さま",
+    "お客さん",
+    "客",
+    "客様",
+    "カスタマー",
+];
+const USER_WORDS: &[&str] = &["ユーザー", "ユーザ", "利用者"];
+const CUSTOMER: &str = "顧客";
+const USER: &str = "利用者";
+
+/// 保証の相手と主題の語を、比べる形にそろえる。`head`は句のすぐ前の語（保証の相手）か。
+/// 相手以外の語と複合語の中の語（カスタマーサポート → ユーザーサポート）は、客と使う人を分けない。
+fn target_word(phrase: &str, head: bool) -> String {
+    if CUSTOMER_WORDS.contains(&phrase) || USER_WORDS.contains(&phrase) {
+        let customer = head && CUSTOMER_WORDS.contains(&phrase);
+        return if customer { CUSTOMER } else { USER }.to_owned();
+    }
+    let mut word = phrase.to_owned();
+    // 長い語から置き換える（ユーザー を先に置き換え、ユーザ で「利用者ー」にしない）。
+    let mut parts = CUSTOMER_WORDS
+        .iter()
+        .chain(USER_WORDS)
+        .filter(|part| part.chars().count() >= 2)
+        .collect::<Vec<_>>();
+    parts.sort_by_key(|part| std::cmp::Reverse(part.chars().count()));
+    for part in parts {
+        word = word.replace(*part, USER);
+    }
+    referent(&word).to_owned()
+}
+
 /// 同じ相手か。片方の語がもう片方を含む言い換え（ご利用中の方 → ご利用の方）は同じとみなし、
-/// 打ち消しの字を前に付けただけの語（会員 → 非会員）は違うとみなす。
+/// 打ち消しの字を前に付けただけの語（会員 → 非会員）と、英数字を足した名前（旧プラン → 旧プランA、
+/// Basic → BasicPlus）は違うとみなす。英数字を足した名前は、たいてい別の製品や区分を指す。
 fn same_word(left: &str, right: &str) -> bool {
     let contains = |long: &str, short: &str| {
         long.find(short).is_some_and(|position| {
+            let rest = format!("{}{}", &long[..position], &long[position + short.len()..]);
             !long[..position].ends_with(['非', '未', '元', '前', '無', '不', '脱', '反'])
+                && !rest.chars().any(|ch| ch.is_ascii_alphanumeric())
         })
     };
     left == right || contains(left, right) || contains(right, left)
 }
 
+/// 推敲後の語が原文の語と同じ相手を指すか。使う人を客に上げた言い換え（ユーザー → お客様）も同じとみなす。
+fn same_target(new: &str, old: &str) -> bool {
+    same_word(new, old) || (new == CUSTOMER && old == USER)
+}
+
 /// 原文に、同じ種類・同じ範囲で、相手と主題の語を替えていない句があるか。
 /// 語を足しただけ・外しただけの句（障害時の整合性 → 障害時にデータの整合性）は替えたとみなさない。
 fn covered(old: &Guarantee, new: &Guarantee) -> bool {
-    let missing = |words: &[String], others: &[String]| {
-        words
-            .iter()
-            .any(|word| !others.iter().any(|other| same_word(word, other)))
-    };
-    old.kind == new.kind
-        && old.scopes == new.scopes
-        && !(missing(&new.words, &old.words) && missing(&old.words, &new.words))
+    let new_missing = new
+        .words
+        .iter()
+        .any(|word| !old.words.iter().any(|other| same_target(word, other)));
+    let old_missing = old
+        .words
+        .iter()
+        .any(|other| !new.words.iter().any(|word| same_target(word, other)));
+    old.kind == new.kind && old.scopes == new.scopes && !(new_missing && old_missing)
+}
+
+/// 推敲後の句`new`を、まだ空いている原文の句へ対応付ける（付け替えられる句は付け替える）。
+fn assign(
+    new: usize,
+    edges: &[Vec<usize>],
+    owner: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for &old in &edges[new] {
+        if std::mem::replace(&mut seen[old], true) {
+            continue;
+        }
+        if owner[old].is_none_or(|other| assign(other, edges, owner, seen)) {
+            owner[old] = Some(new);
+            return true;
+        }
+    }
+    false
 }
 
 /// 原文にも保証や誓いがある書き換えで、相手・主題・範囲を変えた保証や誓い。
 /// 「Freeプランの利用者にも保証します → Proプランの利用者にも保証します」「旧プランは → 新プランは」、
 /// 範囲の語を外した・替えた句（旧プランのみ → 旧プランも）。同じ相手の言い換え（当社 → 弊社）は示さない。
-fn changed_guarantees(before: &[&Unit], after: &[&Unit]) -> Vec<String> {
-    let old = guarantees(before);
-    guarantees(after)
-        .into_iter()
-        .filter(|new| !old.iter().any(|old| covered(old, new)))
-        .map(|new| new.text)
+/// 原文の1つの句は推敲後の1つの句にだけ対応付ける。同じ言い方の句が2つある原文（Free プランは〜。Basic プランは〜。）を
+/// Free プランと Free Plus プランの句にした推敲で、原文の Free プランの句が両方を打ち消さないようにする。
+/// 相手と範囲がそのままの句から先に対応付け、残りは付け替えを試しながら対応付ける。
+fn changed_guarantees(old: &[Guarantee], new: Vec<Guarantee>) -> Vec<String> {
+    let edges = new
+        .iter()
+        .map(|new| {
+            (0..old.len())
+                .filter(|index| covered(&old[*index], new))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut owner = vec![None; old.len()];
+    let exact = |old: &Guarantee, new: &Guarantee| {
+        old.kind == new.kind && old.scopes == new.scopes && old.words == new.words
+    };
+    for (new_index, new_item) in new.iter().enumerate() {
+        if let Some(old_index) = edges[new_index]
+            .iter()
+            .copied()
+            .find(|index| owner[*index].is_none() && exact(&old[*index], new_item))
+        {
+            owner[old_index] = Some(new_index);
+        }
+    }
+    for new_index in 0..new.len() {
+        if !owner.contains(&Some(new_index)) {
+            let mut seen = vec![false; old.len()];
+            assign(new_index, &edges, &mut owner, &mut seen);
+        }
+    }
+    new.into_iter()
+        .enumerate()
+        .filter(|(index, _)| !owner.contains(&Some(*index)))
+        .map(|(_, new)| new.text)
         .collect()
 }
 
@@ -309,8 +563,9 @@ pub(super) fn promise_findings(before: &[&Unit], after: &[&Unit], findings: &mut
             })
             .collect::<Vec<_>>()
     };
-    if !promised(before).is_empty() {
-        let changed = changed_guarantees(before, after);
+    let old_guarantees = guarantees(before);
+    if !promised(before).is_empty() || !old_guarantees.is_empty() {
+        let changed = changed_guarantees(&old_guarantees, guarantees(after));
         if !changed.is_empty() {
             findings.push(finding(
                 "promise_added",

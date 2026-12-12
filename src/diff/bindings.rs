@@ -444,29 +444,74 @@ pub(super) fn negation_move_findings(
     ));
 }
 
-/// 読点・句点で区切った句ごとの、主題（は・が）と値。主題か値のない句は外す。
+/// 名前の語の形。英数字の語は表層のまま比べる（Team を チーム、A を a と読み替えない）。
+fn name_form(token: &Morpheme) -> &str {
+    if token.surface.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        &token.surface
+    } else {
+        token.normalized()
+    }
+}
+
+/// 句の項目の名前。主題の助詞（は・が）か時間割の「：」の前にある名詞の並び全体で、
+/// 「の」でつないだ名詞（保護者のみなさん）、空白でつないだ英数字の名前（Team A）、
+/// 太字の記号を外したあとの空白（**小学生**は）も名前に含める。
+/// 名前の取り方が狭いと、2つの項目が同じ名前（みなさん）になるか名前が取れず、入れ替えを見分けられない。
+fn item_name(clause: &[Morpheme], marker: usize) -> Option<String> {
+    let colon = matches!(clause[marker].surface.as_str(), "：" | ":");
+    if !colon && role_particle(&clause[marker]) != Some("が") {
+        return None;
+    }
+    let blank = |token: &Morpheme| token.pos(0) == "空白" || token.surface.trim().is_empty();
+    let name_part =
+        |token: &Morpheme| matches!(token.pos(0), "名詞" | "接頭辞" | "接尾辞" | "代名詞");
+    let mut end = marker;
+    while end > 0 && blank(&clause[end - 1]) {
+        end -= 1;
+    }
+    noun_head(&clause[..end])?;
+    let mut start = end;
+    while start > 0 {
+        let previous = &clause[start - 1];
+        let between = |offset: usize| start >= offset && name_part(&clause[start - offset]);
+        let joins = name_part(previous)
+            || (blank(previous) && between(2))
+            || (previous.surface == "の" && previous.pos(1) == "格助詞" && between(2));
+        if !joins {
+            break;
+        }
+        start -= 1;
+    }
+    let phrase = clause[start..end]
+        .iter()
+        .filter(|token| !blank(token))
+        .collect::<Vec<_>>();
+    // 「午後3時：受付」のように時刻を名前に取った時間割は、値と名前を分けられない。
+    if colon && phrase.iter().any(|token| token.pos(1) == "数詞") {
+        return None;
+    }
+    let name = phrase
+        .iter()
+        .map(|token| name_form(token))
+        .collect::<Vec<_>>();
+    // 英数字の語どうしの空白は名前の一部（Team A）として残す。
+    let mut joined = String::new();
+    for (index, part) in name.iter().enumerate() {
+        let ascii = |text: &str| text.chars().all(|ch| ch.is_ascii_alphanumeric());
+        if index > 0 && ascii(part) && ascii(name[index - 1]) {
+            joined.push(' ');
+        }
+        joined.push_str(part);
+    }
+    Some(joined)
+}
+
+/// 読点・句点で区切った句ごとの、項目の名前と値。名前か値のない句は外す。
 fn topic_values(tokens: &[Morpheme]) -> Vec<(String, Vec<String>)> {
     let mut clauses = Vec::new();
     for clause in tokens.split(|token| matches!(token.surface.as_str(), "、" | "，" | "。")) {
-        // 「Aプラン」「Bプラン」を分けるため、主題は助詞の前の名詞の並び全体で比べる。
-        let topic = clause.iter().enumerate().find_map(|(index, token)| {
-            if role_particle(token) != Some("が") {
-                return None;
-            }
-            noun_head(&clause[..index])?;
-            let phrase = clause[..index]
-                .iter()
-                .rev()
-                .take_while(|token| matches!(token.pos(0), "名詞" | "接頭辞" | "接尾辞"))
-                .collect::<Vec<_>>();
-            Some(
-                phrase
-                    .iter()
-                    .rev()
-                    .map(|token| token.normalized())
-                    .collect::<String>(),
-            )
-        });
+        // 「Aプラン」「Bプラン」を分けるため、名前は助詞の前の名詞の並び全体で比べる。
+        let topic = (0..clause.len()).find_map(|index| item_name(clause, index));
         let text = clause
             .iter()
             .map(|token| token.surface.as_str())
@@ -484,9 +529,25 @@ fn topic_values(tokens: &[Morpheme]) -> Vec<(String, Vec<String>)> {
 
 /// 「小学生は午後3時から、中学生は午後6時から」→「小学生は18時から、中学生は15時から」のように、
 /// 項目と値の集まりは同じまま、どの項目にどの値が付くかが変わった文。
-pub(super) fn value_swap_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
-    let (before_clauses, after_clauses) =
-        (topic_values(&before.tokens), topic_values(&after.tokens));
+/// 文を分けた・まとめた書き換え（会議は午後3時です。懇親会は午後6時です。→ 会議は18時、懇親会は15時です。）は、
+/// 領域の文をまとめて渡す。
+pub(super) fn value_swap_findings(
+    before: &[&Unit],
+    after: &[&Unit],
+    findings: &mut Vec<DiffFinding>,
+) {
+    // 文の組ごとの照合で示した入れ替えを、領域全体の照合で重ねて示さない。
+    let reported = lines_with(findings, &["value_swapped"]);
+    if before.len() + after.len() > 2 && before.iter().any(|unit| reported.contains(&unit.line)) {
+        return;
+    }
+    let clauses = |units: &[&Unit]| {
+        units
+            .iter()
+            .flat_map(|unit| topic_values(&unit.tokens))
+            .collect::<Vec<_>>()
+    };
+    let (before_clauses, after_clauses) = (clauses(before), clauses(after));
     if before_clauses.len() < 2 {
         return;
     }
@@ -527,8 +588,8 @@ pub(super) fn value_swap_findings(before: &Unit, after: &Unit, findings: &mut Ve
     findings.push(finding(
         "value_swapped",
         "warn",
-        &[before],
-        &[after],
+        before,
+        after,
         format!(
             "{}に付く値が入れ替わっています。値の集まりは同じでも、どの項目の値かが原文と同じか確認してください。",
             moved.join("・")
