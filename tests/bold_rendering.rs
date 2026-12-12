@@ -98,5 +98,9 @@ fn bold_rendering_is_a_default_rule_that_config_can_disable() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains(CATEGORY).not());
+        // 指摘としては出さず、設定で外した件数の行にだけ規則名が出る。
+        .stdout(predicate::str::contains(format!("({CATEGORY})")).not())
+        .stdout(predicate::str::contains(format!(
+            "設定で外した指摘 1件（disabled_rules: {CATEGORY} 1件）"
+        )));
 }

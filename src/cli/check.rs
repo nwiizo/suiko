@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::config::{
-    Config, apply_reading_load_config, config_path, configured_lint, parse_config,
+    Config, apply_reading_load_config, config_path, configured_lint, file_settings, parse_config,
 };
-use super::{FailOn, Genre};
+use super::{DocType, FailOn, Genre, resolved_genre};
 use crate::{Error, diff, fact_gaps, lint, materials, morphology::Morphology, read_source};
 
 pub(super) const RECORD_FORMAT: &str = "suiko-check";
@@ -36,6 +36,9 @@ pub(super) struct CheckArgs {
     record: Option<PathBuf>,
     #[arg(long, value_enum)]
     genre: Option<Genre>,
+    /// 文書の種類（lint --doc-type と同じ）
+    #[arg(long, value_enum)]
+    doc_type: Option<DocType>,
     /// 互換のため受け付ける（v0.4.3から全規則を既定で検査する）
     #[arg(long)]
     experimental: bool,
@@ -83,6 +86,9 @@ struct Configuration {
 #[serde(deny_unknown_fields)]
 struct Options {
     genre: Option<Genre>,
+    /// 追加前の記録にはないため、読み込み時は指定なしとみなす。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doc_type: Option<DocType>,
     experimental: bool,
     fail_on: Option<FailOn>,
     /// 追加前の記録にはないため、読み込み時は false とみなす。
@@ -296,8 +302,15 @@ fn analyze(
     options: &Options,
 ) -> Result<CheckReport, Error> {
     let morphology = Morphology::new()?;
-    let genre = options.genre.map(Genre::as_str);
-    let lint = configured_lint(final_text, &morphology, genre, options.experimental, config)?;
+    let genre = resolved_genre(options.genre, options.doc_type);
+    let (lint, _) = configured_lint(
+        final_text,
+        &morphology,
+        genre,
+        options.doc_type,
+        options.experimental,
+        config,
+    )?;
     let mut reading_load = lint::analyze_reading_load(final_text, &morphology, genre)?;
     apply_reading_load_config(&mut reading_load, config);
     let diff = before
@@ -305,8 +318,14 @@ fn analyze(
         .transpose()?;
     let finding_changes = before
         .map(|before| -> Result<FindingChanges, Error> {
-            let old_lint =
-                configured_lint(before, &morphology, genre, options.experimental, config)?;
+            let (old_lint, _) = configured_lint(
+                before,
+                &morphology,
+                genre,
+                options.doc_type,
+                options.experimental,
+                config,
+            )?;
             let mut old_load = lint::analyze_reading_load(before, &morphology, genre)?;
             apply_reading_load_config(&mut old_load, config);
             Ok(FindingChanges::compare(
@@ -570,8 +589,11 @@ pub(super) fn execute_check(args: CheckArgs) -> Result<ExitCode, Error> {
         }
     }
     let (configuration, config) = load_configuration(&args)?;
+    // 記録には最終稿に当てた値（`[[paths]]`を含む）を残し、verifyはその値で再実行する。
+    let settings = file_settings(args.genre, args.doc_type, config.as_ref(), Some(&args.file));
     let options = Options {
-        genre: args.genre.or_else(|| config.as_ref().and_then(|c| c.genre)),
+        genre: settings.genre,
+        doc_type: settings.doc_type,
         experimental: super::ALL_RULES,
         fail_on: args
             .fail_on

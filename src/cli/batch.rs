@@ -1,15 +1,17 @@
 //! 機能確認と、Gitの版との読み取り専用の比較。集計の出力形式（`--summary`）は`lint`と共有する。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::{Args, CommandFactory, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
 
-use super::config::{apply_reading_load_config, configured_lint, load_config};
-use super::{Cli, FailOn, Genre};
+use super::config::{
+    apply_reading_load_config, configured_lint, file_settings, lexical_absolute, load_config,
+};
+use super::{Cli, DocType, FailOn, Genre, resolved_genre};
 use crate::{Error, lint, morphology::Morphology, read_source};
 
 #[derive(Debug, Args)]
@@ -39,7 +41,11 @@ pub(super) fn capabilities(args: CapabilitiesArgs) -> Result<ExitCode, Error> {
             "scope": rule.map(|rule| rule.scope),
         })
     }).collect::<Vec<_>>();
-    let result = json!({"schema_version": 1, "suiko_version": env!("CARGO_PKG_VERSION"), "commands": commands, "rules": rules, "check_record": {"format": super::check::RECORD_FORMAT, "schema_version": super::check::RECORD_SCHEMA_VERSION}});
+    let doc_types = lint::DOC_TYPES
+        .iter()
+        .map(|(name, label, genre)| json!({"name": name, "label": label, "genre": genre}))
+        .collect::<Vec<_>>();
+    let result = json!({"schema_version": 1, "suiko_version": env!("CARGO_PKG_VERSION"), "commands": commands, "rules": rules, "doc_types": doc_types, "check_record": {"format": super::check::RECORD_FORMAT, "schema_version": super::check::RECORD_SCHEMA_VERSION}});
     if args.json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
@@ -72,6 +78,9 @@ pub(super) struct CompareArgs {
     summary: Option<SummaryFormat>,
     #[arg(long, value_enum)]
     genre: Option<Genre>,
+    /// 文書の種類（lint --doc-type と同じ）
+    #[arg(long, value_enum)]
+    doc_type: Option<DocType>,
     /// 互換のため受け付ける（v0.4.3から全規則を既定で検査する）
     #[arg(long)]
     experimental: bool,
@@ -111,22 +120,70 @@ fn utf8(bytes: Vec<u8>) -> Result<String, Error> {
     String::from_utf8(bytes).map_err(|_| invalid("Gitの出力はUTF-8である必要があります"))
 }
 
-fn relative_path(root: &Path, cwd: &Path, path: &Path) -> Result<String, Error> {
-    let absolute = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        cwd.join(path)
-    };
-    let mut normalized = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(component),
-        }
+/// 作業ディレクトリを含むGitリポジトリの最上位。
+fn repository_root(cwd: &Path) -> Result<PathBuf, Error> {
+    let output = utf8(git(cwd, &["rev-parse", "--show-toplevel"])?)?;
+    Ok(PathBuf::from(output.strip_suffix('\n').unwrap_or(&output)))
+}
+
+/// 版の指定（ブランチ名・タグ・`HEAD~1`など）をコミットIDに解決する。
+fn resolve_commit(root: &Path, rev: &str) -> Result<String, Error> {
+    Ok(utf8(git(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )?)?
+    .trim()
+    .to_owned())
+}
+
+/// コミット`commit`にある`path`（リポジトリの最上位からの相対パス）の本文。
+fn show_file(root: &Path, commit: &str, path: &str) -> Result<String, Error> {
+    utf8(git(root, &["show", &format!("{commit}:{path}")])?)
+}
+
+/// Gitの版にある1つのファイル（`diff --rev`の変更前）。
+pub(super) struct RevisionFile {
+    /// 版の指定を解決したコミットID。
+    pub(super) commit: String,
+    pub(super) text: String,
+}
+
+/// 版`rev`にある`path`（作業ディレクトリからの相対か絶対）を、`compare --rev`と同じ手順で
+/// リポジトリ・版・パスを解決して読む。その版にない・通常のファイルでないときはエラーにする。
+pub(super) fn file_at_revision(rev: &str, path: &Path) -> Result<RevisionFile, Error> {
+    let cwd = std::env::current_dir().map_err(|e| invalid(e.to_string()))?;
+    let root = repository_root(&cwd)?;
+    let commit = resolve_commit(&root, rev)?;
+    let relative = relative_path(&root, &cwd, path)?;
+    let entry = utf8(git(
+        &root,
+        &["ls-tree", "-z", "--full-tree", &commit, "--", &relative],
+    )?)?;
+    let mode = entry.split_terminator('\0').find_map(|entry| {
+        let (metadata, path) = entry.split_once('\t')?;
+        (path == relative).then(|| metadata.split(' ').next().unwrap_or_default())
+    });
+    match mode {
+        None => Err(invalid(format!(
+            "指定した版（{rev}）にファイルがありません: {relative}"
+        ))),
+        Some("100644" | "100755") => Ok(RevisionFile {
+            text: show_file(&root, &commit, &relative)?,
+            commit,
+        }),
+        Some(_) => Err(invalid(format!(
+            "指定した版（{rev}）の {relative} は通常のファイルではありません。シンボリックリンク・サブモジュール・ディレクトリは対象外です"
+        ))),
     }
+}
+
+fn relative_path(root: &Path, cwd: &Path, path: &Path) -> Result<String, Error> {
+    let normalized = lexical_absolute(cwd, path);
     let relative = normalized
         .strip_prefix(root)
         .map_err(|_| invalid("比較するファイルはGitリポジトリ内で指定してください"))?;
@@ -299,20 +356,9 @@ fn changes(
 pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
     super::note_experimental_flag(args.experimental);
     let cwd = std::env::current_dir().map_err(|e| invalid(e.to_string()))?;
-    let root_output = utf8(git(&cwd, &["rev-parse", "--show-toplevel"])?)?;
-    let root = PathBuf::from(root_output.strip_suffix('\n').unwrap_or(&root_output));
+    let root = repository_root(&cwd)?;
     let canonical_root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
-    let rev = utf8(git(
-        &root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{}^{{commit}}", args.rev),
-        ],
-    )?)?
-    .trim()
-    .to_owned();
+    let rev = resolve_commit(&root, &args.rev)?;
     let tree = utf8(git(&root, &["ls-tree", "-r", "-z", &rev])?)?;
     let tracked = tree
         .split_terminator('\0')
@@ -351,10 +397,10 @@ pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
         ],
     )?)?));
     let config = load_config(args.config.as_deref(), args.no_config)?;
-    let genre = args
-        .genre
-        .or_else(|| config.as_ref().and_then(|c| c.genre))
-        .map(Genre::as_str);
+    // 全体の値（コマンドラインと設定の最上位）。ファイルごとの値は`[[paths]]`も見て`files`に出す。
+    let run_settings = file_settings(args.genre, args.doc_type, config.as_ref(), None);
+    let doc_type = run_settings.doc_type;
+    let genre = resolved_genre(run_settings.genre, doc_type);
     let fail_on = args
         .fail_on
         .or_else(|| config.as_ref().and_then(|c| c.fail_on));
@@ -365,6 +411,11 @@ pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
     let mut seen = BTreeSet::new();
     let mut failed = false;
     for path in args.files {
+        let settings = file_settings(args.genre, args.doc_type, config.as_ref(), Some(&path));
+        let (file_genre, file_doc_type) = (
+            resolved_genre(settings.genre, settings.doc_type),
+            settings.doc_type,
+        );
         let selected = relative_path(&root, &cwd, &path)?;
         let file = if root
             .join(&selected)
@@ -414,7 +465,7 @@ pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
             ));
         }
         let before_text = if before_exists {
-            utf8(git(&root, &["show", &format!("{rev}:{before_file}")])?)?
+            show_file(&root, &rev, before_file)?
         } else {
             String::new()
         };
@@ -423,22 +474,24 @@ pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
         } else {
             String::new()
         };
-        let before = configured_lint(
+        let (before, _) = configured_lint(
             &before_text,
             &morphology,
-            genre,
+            file_genre,
+            file_doc_type,
             super::ALL_RULES,
             config.as_ref(),
         )?;
-        let after = configured_lint(
+        let (after, _) = configured_lint(
             &after_text,
             &morphology,
-            genre,
+            file_genre,
+            file_doc_type,
             super::ALL_RULES,
             config.as_ref(),
         )?;
-        let mut before_reading = lint::analyze_reading_load(&before_text, &morphology, genre)?;
-        let mut after_reading = lint::analyze_reading_load(&after_text, &morphology, genre)?;
+        let mut before_reading = lint::analyze_reading_load(&before_text, &morphology, file_genre)?;
+        let mut after_reading = lint::analyze_reading_load(&after_text, &morphology, file_genre)?;
         apply_reading_load_config(&mut before_reading, config.as_ref());
         apply_reading_load_config(&mut after_reading, config.as_ref());
         let mut items = Vec::new();
@@ -488,19 +541,23 @@ pub(super) fn compare(args: CompareArgs) -> Result<ExitCode, Error> {
         } else {
             "matched"
         };
-        let mut entry = json!({"file": file, "before_file": before_exists.then_some(before_file), "file_status": status, "natural": natural, "reading_load": reading_load});
+        let mut entry = json!({"file": file, "before_file": before_exists.then_some(before_file), "file_status": status, "genre": file_genre, "natural": natural, "reading_load": reading_load});
+        // このファイルに当てた文書の種類（`[[paths]]`を含む）。指定がなければ出さない。
+        if let Some(doc_type) = file_doc_type {
+            entry["doc_type"] = json!(doc_type.as_str());
+        }
         if args.findings.is_some() {
             entry["findings"] = json!(items);
         }
         files.push(entry);
     }
     if args.json || matches!(args.summary, Some(SummaryFormat::Json)) {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(
-                &json!({"schema_version": 1, "suiko_version": env!("CARGO_PKG_VERSION"), "revision": rev, "genre": genre, "experimental": super::ALL_RULES, "files": files, "total": total, "categories": categories.iter().map(|(category, lanes)| json!({"category": category, "natural": lanes.natural, "reading_load": lanes.reading_load})).collect::<Vec<_>>()})
-            )?
-        );
+        let mut output = json!({"schema_version": 1, "suiko_version": env!("CARGO_PKG_VERSION"), "revision": rev, "genre": genre, "experimental": super::ALL_RULES, "files": files, "total": total, "categories": categories.iter().map(|(category, lanes)| json!({"category": category, "natural": lanes.natural, "reading_load": lanes.reading_load})).collect::<Vec<_>>()});
+        // 文書の種類は指定したときだけ足す（既存のキーは変えない）。
+        if let Some(doc_type) = doc_type {
+            output["doc_type"] = json!(doc_type.as_str());
+        }
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         println!("file\tnatural_before\tnatural_after\treading_load_before\treading_load_after");
         for file in files {

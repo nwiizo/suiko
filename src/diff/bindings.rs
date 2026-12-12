@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::negation::{negated_lemmas, negations_in};
 use super::units::Unit;
 use super::values::numbers;
 use super::{DiffFinding, finding};
@@ -25,18 +26,40 @@ fn role_particle(token: &Morpheme) -> Option<&'static str> {
     }
 }
 
-/// 助詞のあとで最初に現れる述語（動詞、形容詞、サ変名詞＋する）の辞書形。
+/// 述語（動詞、形容詞、サ変名詞＋する）か。
+fn is_predicate(tokens: &[Morpheme], index: usize) -> bool {
+    let token = &tokens[index];
+    let suru_noun = token.pos(0) == "名詞"
+        && token.pos(2) == "サ変可能"
+        && tokens
+            .get(index + 1)
+            .is_some_and(|next| next.dictionary_form() == "する");
+    (matches!(token.pos(0), "動詞" | "形容詞") && token.pos(1) != "非自立可能") || suru_noun
+}
+
+/// 助詞のあとで最初に現れる述語の辞書形。
 fn following_predicate(tokens: &[Morpheme]) -> Option<String> {
-    tokens.iter().enumerate().find_map(|(index, token)| {
-        let suru_noun = token.pos(0) == "名詞"
-            && token.pos(2) == "サ変可能"
-            && tokens
-                .get(index + 1)
-                .is_some_and(|next| next.dictionary_form() == "する");
-        let predicate = (matches!(token.pos(0), "動詞" | "形容詞") && token.pos(1) != "非自立可能")
-            || suru_noun;
-        predicate.then(|| token.normalized().to_owned())
-    })
+    (0..tokens.len())
+        .find(|index| is_predicate(tokens, *index))
+        .map(|index| tokens[index].normalized().to_owned())
+}
+
+/// 主語（が・は）が掛かる述語の辞書形。あいだに別の主語があれば、その主語の述語を飛ばす。
+/// 「部長が新人が発言することをやめさせた」の「部長」は「発言」でなく「やめる」に掛かる。
+/// 「AすることとBすることを」のように並べた節も、節ごとの主語と述語を組にして飛ばす。
+fn subject_predicate(tokens: &[Morpheme]) -> Option<String> {
+    let mut nested = 0usize;
+    for index in 0..tokens.len() {
+        if role_particle(&tokens[index]) == Some("が") && noun_head(&tokens[..index]).is_some() {
+            nested += 1;
+        } else if is_predicate(tokens, index) {
+            if nested == 0 {
+                return Some(tokens[index].normalized().to_owned());
+            }
+            nested -= 1;
+        }
+    }
+    None
 }
 
 fn noun_head(tokens: &[Morpheme]) -> Option<&Morpheme> {
@@ -57,10 +80,12 @@ fn roles(tokens: &[Morpheme]) -> BTreeMap<String, (String, Role)> {
         let Some(particle) = role_particle(token) else {
             continue;
         };
-        let (Some(head), Some(predicate)) = (
-            noun_head(&tokens[..index]),
-            following_predicate(&tokens[index + 1..]),
-        ) else {
+        let predicate = if particle == "が" {
+            subject_predicate(&tokens[index + 1..])
+        } else {
+            following_predicate(&tokens[index + 1..])
+        };
+        let (Some(head), Some(predicate)) = (noun_head(&tokens[..index]), predicate) else {
             continue;
         };
         found
@@ -106,6 +131,317 @@ pub(super) fn role_swap_findings(before: &Unit, after: &Unit, findings: &mut Vec
             ),
         ));
     }
+}
+
+/// 話題（「〜は」「〜では」「〜には」）と、次の話題までの中身。
+struct Topic<'a> {
+    topic: String,
+    unit: &'a Unit,
+    body: &'a [Morpheme],
+}
+
+/// 文の並びを話題ごとに分ける。話題の語は「の」でつないだ名詞の並び全体（初日の受付）で比べる。
+/// 中身が句読点だけの話題（今週は、本番では〜）は、どの中身とも組にしない。
+fn topics<'a>(units: &[&'a Unit]) -> Vec<Topic<'a>> {
+    let mut found = Vec::new();
+    for unit in units {
+        let tokens = &unit.tokens;
+        let mut marks = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            if token.surface != "は" || token.pos(1) != "係助詞" {
+                continue;
+            }
+            let mut end = index;
+            if end > 0
+                && matches!(tokens[end - 1].surface.as_str(), "で" | "に" | "へ")
+                && tokens[end - 1].pos(1) == "格助詞"
+            {
+                end -= 1;
+            }
+            let mut start = end;
+            while start > 0 {
+                let previous = &tokens[start - 1];
+                let joins = matches!(previous.pos(0), "名詞" | "接頭辞" | "接尾辞")
+                    || (previous.surface == "の"
+                        && previous.pos(1) == "格助詞"
+                        && start >= 2
+                        && matches!(tokens[start - 2].pos(0), "名詞" | "接尾辞"));
+                if !joins {
+                    break;
+                }
+                start -= 1;
+            }
+            let phrase = &tokens[start..end];
+            if phrase.iter().any(|token| {
+                token.pos(0) == "名詞"
+                    && !crate::lint::FORMAL_NOUNS.contains(&token.surface.as_str())
+            }) {
+                let topic = phrase
+                    .iter()
+                    .map(|token| token.surface.as_str())
+                    .collect::<String>();
+                marks.push((start, index, topic));
+            }
+        }
+        for (position, (_, index, topic)) in marks.iter().enumerate() {
+            let end = marks
+                .get(position + 1)
+                .map_or(tokens.len(), |(start, _, _)| *start);
+            let body = &tokens[index + 1..end];
+            if body.iter().any(|token| token.pos(0) != "補助記号") {
+                found.push(Topic {
+                    topic: topic.clone(),
+                    unit,
+                    body,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// 前後の両方に1度だけ出る話題の、前後の組。
+fn shared_topics<'a, 'b>(
+    before: &'b [Topic<'a>],
+    after: &'b [Topic<'a>],
+) -> Vec<(&'b Topic<'a>, &'b Topic<'a>)> {
+    let once = |topics: &'b [Topic<'a>], name: &str| {
+        let mut matching = topics.iter().filter(|topic| topic.topic == name);
+        match (matching.next(), matching.next()) {
+            (Some(topic), None) => Some(topic),
+            _ => None,
+        }
+    };
+    before
+        .iter()
+        .filter_map(|old| {
+            once(before, &old.topic)?;
+            once(after, &old.topic).map(|new| (old, new))
+        })
+        .collect()
+}
+
+// 人を表す敬称。敬称だけの言い換え（さん → 様）は同じ人とみなす。
+const HONORIFICS: &[&str] = &[
+    "さん",
+    "様",
+    "さま",
+    "氏",
+    "先生",
+    "くん",
+    "君",
+    "ちゃん",
+    "殿",
+];
+
+/// 中身にある人（敬称の前の名詞の並び）の名前。
+fn persons(body: &[Morpheme]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, token) in body.iter().enumerate() {
+        if !HONORIFICS.contains(&token.surface.as_str())
+            || !matches!(token.pos(0), "接尾辞" | "名詞")
+        {
+            continue;
+        }
+        let start = body[..index]
+            .iter()
+            .rposition(|token| token.pos(0) != "名詞")
+            .map_or(0, |position| position + 1);
+        if start < index {
+            found.push(
+                body[start..index]
+                    .iter()
+                    .map(|token| token.surface.as_str())
+                    .collect(),
+            );
+        }
+    }
+    found
+}
+
+/// 同じ人か。名字とフルネームの言い換え（田中 → 田中太郎）も同じ人とみなす。
+fn same_person(left: &str, right: &str) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+
+fn lines_with(findings: &[DiffFinding], categories: &[&str]) -> Vec<usize> {
+    findings
+        .iter()
+        .filter(|finding| categories.contains(&finding.category.as_str()))
+        .filter_map(|finding| finding.before_line)
+        .collect()
+}
+
+fn topic_units<'a>(pairs: &[(&Topic<'a>, &Topic<'a>)], before: bool) -> Vec<&'a Unit> {
+    let mut units = Vec::<&Unit>::new();
+    for (old, new) in pairs {
+        let unit = if before { old.unit } else { new.unit };
+        if !units.iter().any(|known| std::ptr::eq(*known, unit)) {
+            units.push(unit);
+        }
+    }
+    units
+}
+
+/// 「初日の受付は田中さん、二日目は鈴木さん」→「初日の受付は鈴木さん、二日目は田中さん」のように、
+/// 話題と組だった人が別の話題と組になった書き換え（2人の入れ替わりと3人以上の巡り）。
+/// 文を分けた・まとめた書き換えも、同じ変更の領域の中で話題ごとに比べる。
+pub(super) fn person_swap_findings(
+    before: &[&Unit],
+    after: &[&Unit],
+    findings: &mut Vec<DiffFinding>,
+) {
+    let (old_topics, new_topics) = (topics(before), topics(after));
+    let pairs = shared_topics(&old_topics, &new_topics)
+        .into_iter()
+        .map(|(old, new)| (old, new, persons(old.body), persons(new.body)))
+        .filter(|(_, _, old, new)| !old.is_empty() && !new.is_empty())
+        .collect::<Vec<_>>();
+    // 話題ごとに、外れた人と加わった人。両方にいる人（午前も午後も田中さん）は比べない。
+    let missing = |people: &[String], others: &[String]| {
+        people
+            .iter()
+            .filter(|name| !others.iter().any(|other| same_person(name, other)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let changed = pairs
+        .iter()
+        .map(|(old, new, before_people, after_people)| {
+            (
+                old,
+                new,
+                before_people,
+                after_people,
+                missing(before_people, after_people),
+                missing(after_people, before_people),
+            )
+        })
+        .filter(|(_, _, _, _, removed, added)| !removed.is_empty() || !added.is_empty())
+        .collect::<Vec<_>>();
+    let gather = |added_side: bool| {
+        changed
+            .iter()
+            .flat_map(|(_, _, _, _, removed, added)| {
+                if added_side {
+                    added.clone()
+                } else {
+                    removed.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let (removed, added) = (gather(false), gather(true));
+    // 2つの話題から同じ人が外れた書き換えは、どの話題の人か決められない。
+    let ambiguous = removed.iter().enumerate().any(|(index, left)| {
+        removed[index + 1..]
+            .iter()
+            .any(|right| same_person(left, right))
+    });
+    let same_people = removed.len() == added.len()
+        && removed
+            .iter()
+            .all(|name| added.iter().any(|other| same_person(name, other)));
+    if changed.len() < 2 || ambiguous || !same_people {
+        return;
+    }
+    let topic_pairs = changed
+        .iter()
+        .map(|(old, new, ..)| (**old, **new))
+        .collect::<Vec<_>>();
+    let (old_units, new_units) = (
+        topic_units(&topic_pairs, true),
+        topic_units(&topic_pairs, false),
+    );
+    // 「が」「を」や役の入れ替わりとして全部の文に出ていれば重ねない。
+    let reported = lines_with(findings, &["role_swapped", "subject_object_swapped"]);
+    if old_units.iter().all(|unit| reported.contains(&unit.line)) {
+        return;
+    }
+    let detail = changed
+        .iter()
+        .map(|(old, _, before_people, after_people, ..)| {
+            format!(
+                "「{}」は{}→{}",
+                old.topic,
+                before_people.join("・"),
+                after_people.join("・")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("、");
+    findings.push(finding(
+        "person_swapped",
+        "warn",
+        &old_units,
+        &new_units,
+        format!(
+            "話題ごとの人の組み合わせが変わりました（{detail}）。担当や役割の割り当てが原文と同じか確認してください。"
+        ),
+    ));
+}
+
+/// 「本番では旧版を使わず、検証では新版を使う」→「本番では旧版を使う。検証では新版を使わない」のように、
+/// ある話題の中身から否定が消え、別の話題の中身に否定が増えた書き換え。
+/// 否定の位置を保った文の分割・結合と、話題の順の入れ替えは示さない。
+pub(super) fn negation_move_findings(
+    before: &[&Unit],
+    after: &[&Unit],
+    findings: &mut Vec<DiffFinding>,
+) {
+    let (old_topics, new_topics) = (topics(before), topics(after));
+    let negated = |topic: &Topic| negations_in(topic.unit, topic.body) % 2 == 1;
+    let pairs = shared_topics(&old_topics, &new_topics);
+    let lost = pairs
+        .iter()
+        .filter(|(old, new)| negated(old) && !negated(new))
+        .collect::<Vec<_>>();
+    let gained = pairs
+        .iter()
+        .filter(|(old, new)| !negated(old) && negated(new))
+        .collect::<Vec<_>>();
+    // 話題から消えた否定の語が、比べた話題の外（分けた文など）に打ち消したまま残っていれば、
+    // 否定は移っていない（本流の処理を止めずに、を別の文に分けた）。
+    let mut elsewhere = after
+        .iter()
+        .flat_map(|unit| negated_lemmas(unit, &unit.tokens))
+        .collect::<Vec<_>>();
+    for (_, new) in &pairs {
+        for word in negated_lemmas(new.unit, new.body) {
+            if let Some(position) = elsewhere.iter().position(|known| *known == word) {
+                elsewhere.remove(position);
+            }
+        }
+    }
+    let lost = lost
+        .into_iter()
+        .filter(|(old, _)| {
+            let words = negated_lemmas(old.unit, old.body);
+            words.is_empty() || !words.iter().all(|word| elsewhere.contains(word))
+        })
+        .collect::<Vec<_>>();
+    let (Some(lost_pair), Some(gained_pair)) = (lost.first(), gained.first()) else {
+        return;
+    };
+    let topic_pairs = [**lost_pair, **gained_pair];
+    let (old_units, new_units) = (
+        topic_units(&topic_pairs, true),
+        topic_units(&topic_pairs, false),
+    );
+    let reported = lines_with(findings, &["negation_changed"]);
+    if old_units.iter().all(|unit| reported.contains(&unit.line)) {
+        return;
+    }
+    findings.push(finding(
+        "negation_moved",
+        "warn",
+        &old_units,
+        &new_units,
+        format!(
+            "否定が「{}」の話題から「{}」の話題へ移りました。どの場合に何をしないのかが原文と同じか確認してください。",
+            lost_pair.0.topic, gained_pair.0.topic
+        ),
+    ));
 }
 
 /// 読点・句点で区切った句ごとの、主題（は・が）と値。主題か値のない句は外す。

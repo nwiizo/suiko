@@ -8,7 +8,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::Finding;
+use super::morph::TokenizedSentence;
 use super::patterns::spanned_line_finding;
+use crate::morphology::Morpheme;
 use crate::text::{Sentence, is_heading, is_list_item, numbered_lines};
 
 fn regex(pattern: &str) -> Regex {
@@ -25,8 +27,7 @@ static NOT_VERB: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?:^[一二三四五六七八九十百千0-9０-９いくひとふたみよ]+つ|しく)か?$"));
 
 /// 行頭の見出し・箇条書きの印を外した文と、外した長さ。
-fn body(sentence: &Sentence) -> (&str, usize) {
-    let text = sentence.text.as_str();
+fn body(text: &str) -> (&str, usize) {
     let marker = LEADING_MARKER.find(text).map_or(0, |found| found.end());
     (&text[marker..], marker)
 }
@@ -70,6 +71,58 @@ fn bare_verb_chain(text: &str) -> bool {
         return false;
     };
     parts.len() >= 3 && rest.iter().all(|part| plain_verb(part, true)) && plain_verb(last, false)
+}
+
+fn is_mark(token: &Morpheme) -> bool {
+    matches!(token.pos(0), "補助記号" | "記号" | "空白")
+}
+
+/// 読点で区切った句のどれかが形容詞で終わるか（「軽く、薄く、強く。」の連用形の並び）。
+/// 表記では「書く」と「軽く」を分けられないため、品詞で見る。問いの「か」は句の終わりに数えない。
+fn has_adjective_part(tokens: &[Morpheme]) -> bool {
+    tokens.split(|token| token.surface == "、").any(|part| {
+        part.iter()
+            .rev()
+            .find(|token| !is_mark(token) && !(token.surface == "か" && token.pos(0) == "助詞"))
+            .is_some_and(|token| token.pos(0) == "形容詞")
+    })
+}
+
+// 「全部」「みんな」のように、述語の主語や対象を後ろへ回した倒置で読点のあとに来る語。
+const INVERTED_WORDS: &[&str] = &[
+    "全部",
+    "ぜんぶ",
+    "すべて",
+    "全て",
+    "全員",
+    "みんな",
+    "皆",
+    "一切",
+];
+
+/// 読点のあとが倒置した主語や対象か（「終わった、何もかも。」「来なかった、誰も。」）。
+/// 代名詞・助詞を含む語と、全部を表す語は、キャッチコピーの名詞ではない。末尾の「を」は名詞の側に残す。
+fn inverted_tail(tokens: &[Morpheme]) -> bool {
+    let Some(comma) = tokens.iter().rposition(|token| token.surface == "、") else {
+        return false;
+    };
+    let mut tail = tokens[comma + 1..]
+        .iter()
+        .filter(|token| !is_mark(token))
+        .collect::<Vec<_>>();
+    if tail
+        .last()
+        .is_some_and(|token| token.surface == "を" && token.pos(0) == "助詞")
+    {
+        tail.pop();
+    }
+    let word = tail
+        .iter()
+        .map(|token| token.surface.as_str())
+        .collect::<String>();
+    tail.iter()
+        .any(|token| matches!(token.pos(0), "代名詞" | "助詞"))
+        || INVERTED_WORDS.contains(&word.as_str())
 }
 
 static COPY_COMMA_NOUN: LazyLock<Regex> = LazyLock::new(|| {
@@ -149,9 +202,12 @@ fn copy_comma_noun(text: &str) -> bool {
     !COPY_NOUN_NOT.is_match(noun)
 }
 
-pub(super) fn sentence_shape_findings(split: &[Sentence], raw_lines: &[&str]) -> Vec<Finding> {
+pub(super) fn sentence_shape_findings(
+    tokenized: &[TokenizedSentence],
+    raw_lines: &[&str],
+) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for sentence in split {
+    for sentence in tokenized {
         if sentence.end_mark != Some('。') {
             continue;
         }
@@ -162,18 +218,18 @@ pub(super) fn sentence_shape_findings(split: &[Sentence], raw_lines: &[&str]) ->
         if raw_line.trim_start().starts_with(['>', '|']) {
             continue;
         }
-        let (text, marker) = body(sentence);
+        let (text, marker) = body(&sentence.text);
         if has_quotation(text) {
             continue;
         }
         let start = sentence.line_byte_start + marker;
         let end = sentence.line_byte_start + sentence.text.len();
-        let (category, detail) = if bare_verb_chain(text) {
+        let (category, detail) = if bare_verb_chain(text) && !has_adjective_part(&sentence.tokens) {
             (
                 "bare_verb_chain",
                 "主語も目的語もない動詞を読点で並べて止めています。誰が何をするのかが前後から分かるか確認し、分からなければ対象や主語を原文と資料の範囲で書いてください。リズムを意図した語りや詩、スライドの見出しは残せます。",
             )
-        } else if copy_comma_noun(text) {
+        } else if copy_comma_noun(text) && !inverted_tail(&sentence.tokens) {
             (
                 "copy_comma_noun",
                 "修飾語と短い名詞の間に読点を打って名詞で止める、キャッチコピーの型です。何がどうなのかを述語まで書けるか確認してください。宣伝文や見出しで意図した形は残せます。",
@@ -211,6 +267,48 @@ static ATTRIBUTION: LazyLock<Regex> = LazyLock::new(|| {
 /// 同じ文書に同じ指摘を出しすぎないよう、ダッシュの指摘は1文書あたりこの件数までにする。
 const DASH_FINDING_LIMIT: usize = 3;
 
+/// 漢字・カタカナ・英数字の語に両側を挟まれた1字のダッシュ。区間や範囲（東京―大阪間、1―3月）を表し、挿入ではない。
+fn range_dash(line: &str, start: usize, end: usize) -> bool {
+    let word = |ch: Option<char>| {
+        ch.is_some_and(|ch| {
+            ch.is_ascii_alphanumeric()
+                || matches!(ch, '一'..='鿿' | '々' | 'ァ'..='ヶ' | 'ー' | '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ')
+        })
+    };
+    line[start..end].chars().count() == 1
+        && word(line[..start].chars().next_back())
+        && word(line[end..].chars().next())
+}
+
+/// 補足をダッシュで挟んだ範囲。開きか閉じのダッシュが区間のダッシュなら、そのダッシュの後ろから探し直す。
+fn dash_insertion(line: &str) -> Option<(usize, usize)> {
+    let dash_run = |text: &str| {
+        text.chars()
+            .take_while(|ch| DASHES.contains(*ch))
+            .map(char::len_utf8)
+            .sum::<usize>()
+    };
+    let mut from = 0;
+    while let Some(found) = DASH_INSERTION.find_at(line, from) {
+        let open_end = found.start() + dash_run(&line[found.start()..]);
+        let close_start = found.end()
+            - line[..found.end()]
+                .chars()
+                .rev()
+                .take_while(|ch| DASHES.contains(*ch))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        if range_dash(line, found.start(), open_end) {
+            from = open_end;
+        } else if range_dash(line, close_start, found.end()) {
+            from = found.end();
+        } else {
+            return Some((found.start(), found.end()));
+        }
+    }
+    None
+}
+
 /// 補足をダッシュで挟む書き方と、名詞の並びをダッシュで閉じる書き方。
 /// 区切り線、図、出典の行、表、引用、見出しは見ない。
 pub(super) fn dash_findings(masked: &str, raw_lines: &[&str]) -> Vec<Finding> {
@@ -240,7 +338,7 @@ pub(super) fn dash_findings(masked: &str, raw_lines: &[&str]) -> Vec<Finding> {
                 "名詞を読点で並べて、末尾をダッシュで閉じています。何についての列挙かを述語で言い切れるか確認してください。述語が前後から分からないときは、推測で補わず書き手に確かめてください。",
             ))
         } else {
-            DASH_INSERTION.find(line).map(|found| (found.start(), found.end(), "dash_insertion",
+            dash_insertion(line).map(|(start, end)| (start, end, "dash_insertion",
                 "補足や言い換えをダッシュで挟んでいます。読点・助詞・括弧でつなぐか、文を分けると読みやすいか確認してください。小説や随筆で文体として使っている場合は残せます。"))
         };
         if let Some((start, end, category, detail)) = hit {

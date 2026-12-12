@@ -7,8 +7,9 @@ use regex::Regex;
 
 use super::endings::ending_tail;
 use super::modality::phrase_at;
-use super::units::{Unit, UnitKind};
+use super::units::{Unit, UnitKind, referent};
 use super::{DiffFinding, finding, join_items};
+use crate::morphology::Morpheme;
 
 // 気持ち・評価の語と、書き手の約束。
 const FEELING_WORDS: &[&str] = &[
@@ -107,6 +108,196 @@ pub(super) fn feeling_findings(before: &[&Unit], after: &[&Unit], findings: &mut
     ));
 }
 
+/// 保証・誓いの句。`kind`は句の語（保証、担保、約束、再発防止、二度と）、`words`は句の前の語
+/// （相手・主題・対象の名詞の並び）、`scopes`は範囲や条件を決める語の種類。
+struct Guarantee {
+    kind: String,
+    words: Vec<String>,
+    scopes: BTreeSet<&'static str>,
+    text: String,
+}
+
+// 範囲や条件を決める語の種類。同じ種類の言い換え（のみ → だけ）は同じ範囲とみなす。
+const GUARANTEE_SCOPES: &[(&str, &str)] = &[
+    ("のみ", "限定"),
+    ("だけ", "限定"),
+    ("限り", "限定"),
+    ("限定", "限定"),
+    ("以外", "除外"),
+    ("除く", "除外"),
+    ("なら", "条件"),
+    ("ならば", "条件"),
+    ("であれば", "条件"),
+    ("含める", "含め"),
+    ("いつでも", "無条件"),
+    ("いつまでも", "無条件"),
+    ("どなたでも", "無条件"),
+    ("誰でも", "無条件"),
+    ("どこでも", "無条件"),
+    ("無条件", "無条件"),
+];
+
+/// 句の語の位置と種類。「保証します」「担保されます」「お約束いたします」「再発防止」「二度と」。
+fn guarantee_kind(tokens: &[Morpheme], index: usize) -> Option<&'static str> {
+    let token = &tokens[index];
+    let verb_follows = tokens.get(index + 1).is_some_and(|next| {
+        matches!(
+            next.dictionary_form(),
+            "する" | "為る" | "できる" | "出来る" | "致す" | "いたす"
+        )
+    });
+    // 「保証しません」「保証することも難しい」は保証していない（「二度と〜ない」は誓いの形）。
+    let denied = verb_follows
+        && tokens[index + 1..]
+            .iter()
+            .take(6)
+            .take_while(|token| token.pos(0) != "補助記号")
+            .any(|token| {
+                matches!(
+                    token.dictionary_form(),
+                    "ない" | "無い" | "ぬ" | "ず" | "難しい" | "困難" | "かねる"
+                )
+            });
+    if denied {
+        return None;
+    }
+    match token.normalized() {
+        "保証" if verb_follows => Some("保証"),
+        "担保" if verb_follows => Some("担保"),
+        "約束" if verb_follows => Some("約束"),
+        "再発防止" => Some("再発防止"),
+        "二度と" => Some("二度と"),
+        _ => None,
+    }
+}
+
+/// 句の前の語の範囲。句の前の読点を越えるのは、「旧プランは、」のように名詞＋助詞で終わる句だけ。
+fn guarantee_window(tokens: &[Morpheme], index: usize) -> &[Morpheme] {
+    let mut start = index;
+    while start > 0 {
+        let previous = &tokens[start - 1];
+        if previous.surface == "。" {
+            break;
+        }
+        if previous.surface == "、" {
+            // 「旧プランは、」「法人会員を除き、」「旧プランのみ、」は句の相手と範囲として読む。
+            let topic_like = start >= 3
+                && ((tokens[start - 2].pos(0) == "助詞"
+                    && matches!(tokens[start - 3].pos(0), "名詞" | "接尾辞"))
+                    || matches!(
+                        tokens[start - 2].dictionary_form(),
+                        "除く" | "限る" | "含める"
+                    ));
+            if !topic_like {
+                break;
+            }
+        }
+        start -= 1;
+    }
+    &tokens[start..index]
+}
+
+fn guarantees(units: &[&Unit]) -> Vec<Guarantee> {
+    let mut found = Vec::new();
+    for unit in units {
+        // 問いの文の句は保証として数えない。
+        if matches!(unit.end_mark, Some('？' | '?')) {
+            continue;
+        }
+        for index in 0..unit.tokens.len() {
+            let Some(kind) = guarantee_kind(&unit.tokens, index) else {
+                continue;
+            };
+            let window = guarantee_window(&unit.tokens, index);
+            let mut words = Vec::new();
+            let mut phrase = String::new();
+            for token in window {
+                // 名詞の並びを1語にする。ご・お と 様・さま・さん は外し、数は数値の検査に任せる。
+                let joins = matches!(token.pos(0), "名詞" | "接頭辞" | "接尾辞")
+                    && token.pos(1) != "数詞"
+                    && !matches!(
+                        token.surface.as_str(),
+                        "ご" | "御" | "お" | "様" | "さま" | "さん" | "殿"
+                    );
+                if joins {
+                    phrase.push_str(token.normalized());
+                } else if !phrase.is_empty() {
+                    words.push(referent(&phrase).to_owned());
+                    phrase.clear();
+                }
+            }
+            if !phrase.is_empty() {
+                words.push(referent(&phrase).to_owned());
+            }
+            let mut scopes = BTreeSet::new();
+            for (position, token) in window.iter().enumerate() {
+                let form = token.dictionary_form();
+                if let Some((_, scope)) = GUARANTEE_SCOPES
+                    .iter()
+                    .find(|(word, _)| *word == form || *word == token.surface)
+                {
+                    // 「以外も」「以外でも」は範囲を広げる言い方で、「以外は」と別の種類にする。
+                    let widened = *scope == "除外"
+                        && window[position + 1..]
+                            .iter()
+                            .take(2)
+                            .any(|next| next.surface == "も");
+                    scopes.insert(if widened { "以外も" } else { *scope });
+                }
+            }
+            found.push(Guarantee {
+                kind: kind.to_owned(),
+                words,
+                scopes,
+                text: window
+                    .iter()
+                    .map(|token| token.surface.as_str())
+                    .chain(std::iter::once(unit.tokens[index].surface.as_str()))
+                    .collect::<String>()
+                    .trim_start_matches(['、', ' '])
+                    .to_owned(),
+            });
+        }
+    }
+    found
+}
+
+/// 同じ相手か。片方の語がもう片方を含む言い換え（ご利用中の方 → ご利用の方）は同じとみなし、
+/// 打ち消しの字を前に付けただけの語（会員 → 非会員）は違うとみなす。
+fn same_word(left: &str, right: &str) -> bool {
+    let contains = |long: &str, short: &str| {
+        long.find(short).is_some_and(|position| {
+            !long[..position].ends_with(['非', '未', '元', '前', '無', '不', '脱', '反'])
+        })
+    };
+    left == right || contains(left, right) || contains(right, left)
+}
+
+/// 原文に、同じ種類・同じ範囲で、相手と主題の語を替えていない句があるか。
+/// 語を足しただけ・外しただけの句（障害時の整合性 → 障害時にデータの整合性）は替えたとみなさない。
+fn covered(old: &Guarantee, new: &Guarantee) -> bool {
+    let missing = |words: &[String], others: &[String]| {
+        words
+            .iter()
+            .any(|word| !others.iter().any(|other| same_word(word, other)))
+    };
+    old.kind == new.kind
+        && old.scopes == new.scopes
+        && !(missing(&new.words, &old.words) && missing(&old.words, &new.words))
+}
+
+/// 原文にも保証や誓いがある書き換えで、相手・主題・範囲を変えた保証や誓い。
+/// 「Freeプランの利用者にも保証します → Proプランの利用者にも保証します」「旧プランは → 新プランは」、
+/// 範囲の語を外した・替えた句（旧プランのみ → 旧プランも）。同じ相手の言い換え（当社 → 弊社）は示さない。
+fn changed_guarantees(before: &[&Unit], after: &[&Unit]) -> Vec<String> {
+    let old = guarantees(before);
+    guarantees(after)
+        .into_iter()
+        .filter(|new| !old.iter().any(|old| covered(old, new)))
+        .map(|new| new.text)
+        .collect()
+}
+
 pub(super) fn promise_findings(before: &[&Unit], after: &[&Unit], findings: &mut Vec<DiffFinding>) {
     let promised = |units: &[&Unit]| {
         units
@@ -119,6 +310,19 @@ pub(super) fn promise_findings(before: &[&Unit], after: &[&Unit], findings: &mut
             .collect::<Vec<_>>()
     };
     if !promised(before).is_empty() {
+        let changed = changed_guarantees(before, after);
+        if !changed.is_empty() {
+            findings.push(finding(
+                "promise_added",
+                "warn",
+                before,
+                after,
+                format!(
+                    "原文の保証や誓いと、相手・主題・範囲の違う句があります: {}。原文にない相手や範囲への保証を加えていないか確認してください。",
+                    join_items(&changed)
+                ),
+            ));
+        }
         return;
     }
     let added = promised(after);

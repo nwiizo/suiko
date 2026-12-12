@@ -196,6 +196,8 @@ const RULES: &[Rule] = &[
     rule("trailing_colon", Punctuation, Low, Span).evaluating(),
     rule("negation_repetition", Pattern, Low, Span).evaluating(),
     rule("stock_expression", Wording, Low, Span).evaluating(),
+    // `--doc-type slides`のときだけ出す（yomiyasuの`slide_comma`）。
+    rule("slide_comma", Punctuation, Low, Span).evaluating(),
 ];
 
 static CATEGORIES: LazyLock<Vec<&'static str>> =

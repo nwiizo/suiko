@@ -5,10 +5,12 @@
 mod abstract_metaphor;
 mod agency;
 mod baseline;
+mod calque_words;
 mod clauses;
 mod commas;
 mod context;
 mod contrast;
+mod doc_type;
 mod exceptions;
 mod genre;
 mod hollow;
@@ -31,6 +33,7 @@ mod sensory_terms;
 mod sentence_endings;
 mod shapes;
 mod similes;
+mod slide_comma;
 mod technical_jargon;
 mod word_rules;
 
@@ -44,7 +47,9 @@ use crate::morphology::Morphology;
 use crate::text::{mask_html_comments, mask_markdown_structure_with_stats, sentences_with_raw};
 
 pub use baseline::{BaselineReport, BaselineSummary, apply_baseline, baseline_added};
+pub use calque_words::Calque;
 pub(crate) use clauses::FORMAL_NOUNS;
+pub use doc_type::{DOC_TYPES, apply_doc_type, doc_type_genre, doc_type_label};
 pub use patterns::{forbidden_phrase_list, hype_expression_list};
 pub use priority::{Confidence, FIRST_FIX_LIMIT, FirstFix, confidence, first_fixes};
 pub use reading_load::{analyze_reading_load, analyze_reading_load_with_thresholds};
@@ -213,6 +218,12 @@ pub struct LintStats {
     pub by_category: BTreeMap<String, usize>,
     pub genre: Option<String>,
     pub experimental: bool,
+    /// `--doc-type`で指定した文書の種類。指定しないときは出力しない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_type: Option<String>,
+    /// 文書の種類に合わせて外した指摘の、規則ごとの件数。種類を指定したときだけ出力する。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_by_doc_type: Option<BTreeMap<String, usize>>,
     #[serde(flatten)]
     pub measurements: BTreeMap<String, Value>,
 }
@@ -265,6 +276,29 @@ pub struct ReadingLoadReport {
     pub findings: Vec<Finding>,
 }
 
+/// 規則が読む文。強調の記号を外して文に分け、文の本文は構造を伏せた行から取り直す。
+fn rule_sentences(raw: &str, masked: &str) -> Vec<crate::text::Sentence> {
+    let mut split = sentences_with_raw(&crate::markup::mask_review_emphasis(masked), raw);
+    // 文の端の区切りだけを外し、文中は既存の形態素規則が扱う表記を保つ。
+    // 空白へ変えると、隣接を確認する規則がコード除外の空白と混同する。
+    let masked_lines = masked.split('\n').collect::<Vec<_>>();
+    for sentence in &mut split {
+        sentence.text = masked_lines[sentence.line - 1]
+            [sentence.line_byte_start..sentence.line_byte_start + sentence.text.len()]
+            .to_owned();
+    }
+    split
+}
+
+/// 仕組みを場所にたとえた名詞と、機械の処理に当てた動きの動詞の候補（`suiko terms --calques`）。
+/// 誤検出を含む前提の一覧で、lintの指摘には含めない。lintと同じ範囲（除外範囲・コードを除く）を読む。
+pub fn calque_candidates(raw: &str, morphology: &Morphology) -> Result<Vec<Calque>, Error> {
+    let (prepared, _) = crate::text::prepare_lint_text(raw);
+    let (masked, _) = mask_markdown_structure_with_stats(&prepared);
+    let tokenized = morph::tokenize(&rule_sentences(&prepared, &masked), morphology)?;
+    Ok(calque_words::candidates(&tokenized))
+}
+
 pub fn analyze(
     raw: &str,
     morphology: &Morphology,
@@ -291,15 +325,7 @@ pub fn analyze_with_thresholds(
     let raw = prepared.as_str();
     let (masked, mask_stats) = mask_markdown_structure_with_stats(raw);
     let raw_lines = raw.split('\n').collect::<Vec<_>>();
-    let mut split = sentences_with_raw(&crate::markup::mask_review_emphasis(&masked), raw);
-    // 文の端の区切りだけを外し、文中は既存の形態素規則が扱う表記を保つ。
-    // 空白へ変えると、隣接を確認する規則がコード除外の空白と混同する。
-    let masked_lines = masked.split('\n').collect::<Vec<_>>();
-    for sentence in &mut split {
-        sentence.text = masked_lines[sentence.line - 1]
-            [sentence.line_byte_start..sentence.line_byte_start + sentence.text.len()]
-            .to_owned();
-    }
+    let split = rule_sentences(raw, &masked);
     let tokenized = morph::tokenize(&split, morphology)?;
     let requested_genre = genre;
     let genre_features = genre::features(&tokenized, raw);
@@ -357,7 +383,7 @@ pub fn analyze_with_thresholds(
     findings.extend(patterns::instruction_residue_findings(&split, &raw_lines));
     findings.extend(patterns::forbidden_findings(&masked, raw));
     findings.extend(patterns::translationese_findings(&masked, raw));
-    findings.extend(shapes::sentence_shape_findings(&split, &raw_lines));
+    findings.extend(shapes::sentence_shape_findings(&tokenized, &raw_lines));
     findings.extend(shapes::dash_findings(&masked, &raw_lines));
     findings.extend(shapes::trailing_colon_findings(&masked, &raw_lines));
     findings.extend(shapes::negation_repetition_findings(&split, &raw_lines));
@@ -623,6 +649,8 @@ pub fn analyze_with_thresholds(
             by_category,
             genre: requested_genre.map(str::to_owned),
             experimental,
+            doc_type: None,
+            skipped_by_doc_type: None,
             measurements,
         },
         findings,

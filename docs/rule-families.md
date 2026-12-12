@@ -142,4 +142,15 @@ W0〜W7を実装した。値はsuiko-evalの[実行比較](https://github.com/nw
 | 前置き・チャットの名残・直訳語 | yomiyasu `meta_filler`・`translated_term` | 語。`forbidden_phrase`・`translationese`・`boilerplate_closing`の語を足した |
 | 役と値の入れ替わり、全部の語・期限の語の消失、「AかB」→「AとB」、24時制 | yomiyasu diffの3.2.0〜3.4.1 | 照合。`diff`の`role_swapped`・`value_swapped`・`quantifier_removed`・`deadline_removed`、`choice_changed`と`number_changed`の拡張 |
 
-入れていないもの: 文書の種類ごとの規則（`slide_comma`、`--doc-type`の13種類）は、`--genre`に対応する種類がないため入れていない。保証・誓いの相手と中身の比べと、条件の句にある語が文書から消えた候補も未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。
+2026-12-06に、前回入れなかったものを足した。
+
+| 取り込んだ性質 | 元 | Suikoの族と規則 |
+|---|---|---|
+| 文書の種類ごとの出し分け | yomiyasu `--doc-type`（13種類） | `--doc-type`と`.suiko.toml`の`doc_type`・`[[paths]]`。ジャンルの閾値とは別に、種類ごとに規則を外す。外した件数を`skipped_by_doc_type`で返す |
+| スライドの見出しと1行の箇条の読点 | yomiyasu `slide_comma` | 区切り。`slide_comma`（評価中、`slides`だけ） |
+| 台詞の句点、読み物の一人称と数字 | yomiyasu `dialogue_period`・`narrative_density` | 種類を指定したときは`dialogue_period`を`script`、`essay_report_density`を`essay`に限る |
+| 話題ごとの人と否定の入れ替わり、境目の言い方、任意と不要、保証の相手と範囲、「▲」「△」の符号 | yomiyasu diffの3.2.0〜3.4.1 | 照合。`person_swapped`・`negation_moved`・`boundary_changed`・`obligation_changed`、`promise_added`・`role_swapped`・`number_changed`の拡張 |
+| 段落ごとの確認用の表 | natural-japanese `paragraphs.py` | `outline --paragraphs`（規則ではない） |
+| 場所にたとえた名詞と、機械の処理に当てた動詞 | natural-japanese `calques.py` | `terms --calques`（規則ではない）。`lint`の規則にすると評価コーパスの37/109ファイルに付いたため、元と同じ一覧にした |
+
+入れていないもの: yomiyasuの任意のフックと、保証の言い方の一部は未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。

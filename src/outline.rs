@@ -207,6 +207,82 @@ pub fn build_outline(raw_text: &str) -> Vec<OutlineEntry> {
     output
 }
 
+/// 確認用の段落。coji/natural-japanese（MIT）の`paragraphs.py`の単位の考え方を実装した
+/// （コードは写していない）。読み手がすべての段落を一度ずつ見たことを残すための番号で、判断はしない。
+#[derive(Clone, Debug, Serialize)]
+pub struct Paragraph {
+    pub number: usize,
+    pub line: usize,
+    pub end_line: usize,
+    /// heading（見出しの行）、list_item（箇条書きの1項目。続きの行を含む）、
+    /// table_row（表の1行。区切りの行は除く）、paragraph（空行で区切った地の文）。
+    pub kind: &'static str,
+    pub text: String,
+}
+
+fn table_delimiter(trimmed: &str) -> bool {
+    trimmed.contains('-')
+        && trimmed.contains('|')
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_whitespace() || matches!(ch, '|' | '-' | ':'))
+}
+
+/// 段落に分ける。コードブロック、front matter、HTMLコメントの中は数えない。
+pub fn paragraphs(raw_text: &str) -> Vec<Paragraph> {
+    let text = mask_html_comments(raw_text);
+    let lines = text.split('\n').collect::<Vec<_>>();
+    let protected = crate::text::protected_lines(&lines);
+    let mut units: Vec<Paragraph> = Vec::new();
+    let mut current: Option<Paragraph> = None;
+    fn flush(current: &mut Option<Paragraph>, units: &mut Vec<Paragraph>) {
+        if let Some(mut unit) = current.take() {
+            unit.number = units.len() + 1;
+            units.push(unit);
+        }
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if protected[index] || trimmed.is_empty() {
+            flush(&mut current, &mut units);
+            continue;
+        }
+        if table_delimiter(trimmed) {
+            continue;
+        }
+        let unit = |kind| Paragraph {
+            number: 0,
+            line: index + 1,
+            end_line: index + 1,
+            kind,
+            text: trimmed.to_owned(),
+        };
+        let single = if heading(line).is_some() {
+            Some("heading")
+        } else if trimmed.starts_with('|') && trimmed.matches('|').count() >= 2 {
+            Some("table_row")
+        } else {
+            None
+        };
+        if let Some(kind) = single {
+            flush(&mut current, &mut units);
+            current = Some(unit(kind));
+            flush(&mut current, &mut units);
+        } else if is_list_item(line) {
+            flush(&mut current, &mut units);
+            current = Some(unit("list_item"));
+        } else if let Some(open) = current.as_mut() {
+            open.end_line = index + 1;
+            open.text.push('\n');
+            open.text.push_str(trimmed);
+        } else {
+            current = Some(unit("paragraph"));
+        }
+    }
+    flush(&mut current, &mut units);
+    units
+}
+
 fn round(value: f64, digits: i32) -> f64 {
     let scale = 10_f64.powi(digits);
     (value * scale).round() / scale

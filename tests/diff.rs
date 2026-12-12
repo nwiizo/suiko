@@ -1005,3 +1005,465 @@ fn removed_scope_words_are_warnings() {
         assert!(!has(&found, category), "{before} {found:?}");
     }
 }
+
+/// 期待する候補が warn で出る組と、出ない組をまとめて確かめる。
+fn assert_warns(cases: &[(&str, &str, &str)], morphology: &Morphology) {
+    for (before, after, category) in cases {
+        let found = categories(before, after, morphology);
+        assert_eq!(
+            severity_of(&found, category).as_deref(),
+            Some("warn"),
+            "{before} → {after} {found:?}"
+        );
+    }
+}
+
+fn assert_silent(cases: &[(&str, &str, &str)], morphology: &Morphology) {
+    for (before, after, category) in cases {
+        let found = categories(before, after, morphology);
+        assert!(!has(&found, category), "{before} → {after} {found:?}");
+    }
+}
+
+#[test]
+fn people_swapped_between_topics_are_warnings() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[
+            (
+                "前半の司会は中村さん、後半は小林さんが務めます。\n",
+                "前半の司会は小林さん、後半は中村さんが務めます。\n",
+                "person_swapped",
+            ),
+            // 文を分けた書き換えと、3人の巡り。
+            (
+                "午前の案内は森さんです。午後の案内は林さんです。\n",
+                "午前の案内は林さんです。午後の案内は森さんです。\n",
+                "person_swapped",
+            ),
+            (
+                "東口は石井さん、西口は岡田さん、南口は前田さんが立ちます。\n",
+                "東口は岡田さん、西口は前田さん、南口は石井さんが立ちます。\n",
+                "person_swapped",
+            ),
+        ],
+        &morphology,
+    );
+    assert_silent(
+        &[
+            // 話題の順だけを入れ替えた、敬称だけを変えた、片方の人だけを替えた。
+            (
+                "前半の司会は中村さん、後半は小林さんが務めます。\n",
+                "後半は小林さん、前半の司会は中村さんが務めます。\n",
+                "person_swapped",
+            ),
+            (
+                "前半の司会は中村さん、後半は小林さんが務めます。\n",
+                "前半の司会は中村様、後半は小林様が務めます。\n",
+                "person_swapped",
+            ),
+            (
+                "前半の司会は中村さん、後半は小林さんが務めます。\n",
+                "前半の司会は山本さん、後半は小林さんが務めます。\n",
+                "person_swapped",
+            ),
+        ],
+        &morphology,
+    );
+}
+
+#[test]
+fn negation_moved_to_another_topic_is_a_warning() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[(
+            "社内では私物の端末を使わず、出張先では貸与の端末を使います。\n",
+            "社内では私物の端末を使います。出張先では貸与の端末を使いません。\n",
+            "negation_moved",
+        )],
+        &morphology,
+    );
+    assert_silent(
+        &[
+            // 否定の位置を保って文を分けた書き換えと、否定の言い方だけを変えた書き換え。
+            (
+                "社内では私物の端末を使わず、出張先では貸与の端末を使います。\n",
+                "社内では私物の端末を使いません。出張先では貸与の端末を使います。\n",
+                "negation_moved",
+            ),
+            (
+                "東館は対応していません。西館は対応しています。\n",
+                "東館は未対応です。西館は対応済みです。\n",
+                "negation_moved",
+            ),
+        ],
+        &morphology,
+    );
+}
+
+#[test]
+fn negation_kept_in_direction_or_in_a_split_sentence_has_not_moved() {
+    let morphology = Morphology::new().unwrap();
+    assert_silent(
+        &[
+            // 「避ける」→「〜しないようにする」は同じ向き。「止めずに」は分けた文に残っている。
+            (
+                "障害が出た処理は時間をおいて再実行し、外部サービスへの過負荷を避ける。期限を過ぎた注文は保留キューへ退避し、受付を止めずに後から確認できるようにする。\n",
+                "障害が出た処理には時間をおいて再実行させ、外部サービスに負荷がかからないようにする。期限を過ぎた注文は保留キューへ移す。これにより、受付を止めずに後から確認できる。\n",
+                "negation_moved",
+            ),
+            // 話題から外れた否定の語が、話題のない文に打ち消したまま残っている。
+            (
+                "支店は在庫を倉庫に戻さず、店頭で販売する。本店は新商品を扱う。\n",
+                "支店は店頭で販売する。これにより在庫を倉庫に戻さずに済む。本店は新商品を扱わない。\n",
+                "negation_moved",
+            ),
+        ],
+        &morphology,
+    );
+}
+
+#[test]
+fn dates_ranges_and_phone_numbers_keep_their_values() {
+    let morphology = Morphology::new().unwrap();
+    assert_silent(
+        &[
+            (
+                "2024-01-15に設定を変更しました。\n",
+                "設定は2024-01-15に変更しました。\n",
+                "number_changed",
+            ),
+            (
+                "対応版は1.2-1.4です。\n",
+                "対応しているのは1.2-1.4です。\n",
+                "number_changed",
+            ),
+            (
+                "対象は10-20件です。\n",
+                "対象は10〜20件です。\n",
+                "number_changed",
+            ),
+            (
+                "窓口は03-5555-0123です。\n",
+                "窓口は03-5555-0123になります。\n",
+                "number_changed",
+            ),
+        ],
+        &morphology,
+    );
+    assert_warns(
+        &[
+            // 書き方を変えた日付は、変更前と同じく値の変化として示す。
+            (
+                "公開は2024-01-15です。\n",
+                "公開は2024年1月15日です。\n",
+                "number_changed",
+            ),
+            (
+                "公開は2024-01-15です。\n",
+                "公開は2024-01-16です。\n",
+                "number_changed",
+            ),
+            (
+                "前年比-3%でした。\n",
+                "前年比3%でした。\n",
+                "number_changed",
+            ),
+            (
+                "対象は10-20件です。\n",
+                "対象は10-30件です。\n",
+                "number_changed",
+            ),
+        ],
+        &morphology,
+    );
+}
+
+#[test]
+fn nested_subjects_swapped_are_role_swaps() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[(
+            "昨日の会議で、課長が担当者が説明することを止めた。\n",
+            "昨日の会議で、課長が説明することを担当者が止めた。\n",
+            "role_swapped",
+        )],
+        &morphology,
+    );
+    // 「こと」で並べた節の順を入れ替えただけなら、誰が何をするかは変わらない。
+    assert_silent(
+        &[(
+            "課長が、担当者が説明することと部長が承認することを求めた。\n",
+            "課長が、部長が承認することと担当者が説明することを求めた。\n",
+            "role_swapped",
+        )],
+        &morphology,
+    );
+}
+
+#[test]
+fn accounting_signs_and_clock_times_are_compared_as_values() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[
+            (
+                "経常利益は前期比▲4.5%でした。\n",
+                "経常利益は前期比4.5%でした。\n",
+                "number_changed",
+            ),
+            (
+                "窓口は8:30に開きます。\n",
+                "窓口は8時に開きます。\n",
+                "number_changed",
+            ),
+            // 伏せた番号は、伏せて消えた数を示す。
+            (
+                "番号は03-5555-0123です。\n",
+                "番号は03-****-0123です。\n",
+                "number_changed",
+            ),
+        ],
+        &morphology,
+    );
+    assert_silent(
+        &[
+            (
+                "経常利益は△80万円でした。\n",
+                "経常利益は-80万円でした。\n",
+                "number_changed",
+            ),
+            (
+                "経常利益は▲4%でした。\n",
+                "経常利益は4%減でした。\n",
+                "number_changed",
+            ),
+            (
+                "株価は▲2%、出来高は▼5%でした。\n",
+                "株価は2%、出来高は▼5%でした。\n",
+                "number_changed",
+            ),
+            (
+                "窓口は17:00に閉まります。\n",
+                "窓口は17時に閉まります。\n",
+                "number_changed",
+            ),
+        ],
+        &morphology,
+    );
+    let report = diff::compare(
+        "番号は03-5555-0123です。\n",
+        "番号は03-****-0123です。\n",
+        &morphology,
+    )
+    .unwrap();
+    let detail = &report.findings[0].detail;
+    assert!(
+        detail.contains("「5555」") && !detail.contains("-0123"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn boundary_wording_changes_are_warnings() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[
+            (
+                "5分を超えたら打ち切ります。\n",
+                "5分以上なら打ち切ります。\n",
+                "boundary_changed",
+            ),
+            (
+                "20歳未満は申し込めません。\n",
+                "20歳以下は申し込めません。\n",
+                "boundary_changed",
+            ),
+            (
+                "残量が下限に達して停止しました。\n",
+                "残量が下限を超えたため停止しました。\n",
+                "boundary_changed",
+            ),
+        ],
+        &morphology,
+    );
+    // 境目の変化は数値の候補に重ねない。
+    let found = categories(
+        "5分を超えたら打ち切ります。\n",
+        "5分以上なら打ち切ります。\n",
+        &morphology,
+    );
+    assert!(!has(&found, "number_changed"), "{found:?}");
+    assert_silent(
+        &[
+            // 打ち消しと禁止の「超えない」は、その値を含む上限。
+            (
+                "添付は5MBを超えないようにします。\n",
+                "添付は5MB以下にします。\n",
+                "boundary_changed",
+            ),
+            (
+                "添付は5MBを超えないようにします。\n",
+                "添付は5MB以下にします。\n",
+                "number_changed",
+            ),
+            (
+                "気温が35度を超えたら休みます。\n",
+                "気温が35度を上回ったら休みます。\n",
+                "boundary_changed",
+            ),
+            (
+                "参加は50人を超えられません。\n",
+                "参加が50人を超えると締め切ります。\n",
+                "boundary_changed",
+            ),
+            (
+                "売上は予想を超える伸びでした。\n",
+                "売上は予想以上の伸びでした。\n",
+                "boundary_changed",
+            ),
+        ],
+        &morphology,
+    );
+    // 上限と下限の向きが逆になった値は、数値の変化として残す。
+    let found = categories(
+        "30件以上なら通知します。\n",
+        "30件以下なら通知します。\n",
+        &morphology,
+    );
+    assert!(has(&found, "number_changed"), "{found:?}");
+}
+
+#[test]
+fn changed_guarantees_are_warnings_but_restated_ones_are_not() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[
+            (
+                "Liteプランの会員にも返金を保証します。\n",
+                "Plusプランの会員にも返金を保証します。\n",
+                "promise_added",
+            ),
+            (
+                "旧端末は来年も修理を保証します。\n",
+                "新端末は来年も修理を保証します。\n",
+                "promise_added",
+            ),
+            (
+                "年間契約のみ、返金を保証します。\n",
+                "年間契約も、返金を保証します。\n",
+                "promise_added",
+            ),
+        ],
+        &morphology,
+    );
+    assert_silent(
+        &[
+            (
+                "当社は品質の維持を約束します。\n",
+                "弊社は品質の維持を約束します。\n",
+                "promise_added",
+            ),
+            (
+                "当社は品質の維持を約束します。\n",
+                "弊社は品質の維持を約束します。\n",
+                "subject_added",
+            ),
+            (
+                "ご契約中の方には修理を保証します。\n",
+                "ご契約の方には修理を保証します。\n",
+                "promise_added",
+            ),
+            (
+                "年間契約のみ、返金を保証します。\n",
+                "年間契約だけ、返金を保証します。\n",
+                "promise_added",
+            ),
+        ],
+        &morphology,
+    );
+}
+
+#[test]
+fn obligation_and_request_restatements() {
+    let morphology = Morphology::new().unwrap();
+    assert_warns(
+        &[
+            (
+                "押印は必須ではありません。\n",
+                "押印は不要です。\n",
+                "obligation_changed",
+            ),
+            // 望みの形の依頼を、依頼でない文にした。
+            (
+                "日程をご連絡いただけますと幸いです。\n",
+                "日程を連絡します。\n",
+                "sentence_function_changed",
+            ),
+        ],
+        &morphology,
+    );
+    let found = categories(
+        "押印は必須ではありません。\n",
+        "押印は不要です。\n",
+        &morphology,
+    );
+    assert!(!has(&found, "certainty_changed"), "{found:?}");
+    let found = categories(
+        "日程をご連絡いただけますと幸いです。\n",
+        "日程を連絡します。\n",
+        &morphology,
+    );
+    assert!(!has(&found, "condition_changed"), "{found:?}");
+    for (before, after) in [
+        // 問いの形の依頼を依頼の文に、打ち消した禁止を許可に、不要を「しなくてかまわない」に。
+        (
+            "見積書をお送りいただけますでしょうか。\n",
+            "見積書を送ってください。\n",
+        ),
+        (
+            "ペットの同伴は禁止されていません。\n",
+            "ペットを同伴してもかまいません。\n",
+        ),
+        ("返信は不要です。\n", "返信しなくてかまいません。\n"),
+        (
+            "全員が受講する必要があります。\n",
+            "全員の受講が必要です。\n",
+        ),
+    ] {
+        let found = categories(before, after, &morphology);
+        assert!(
+            !has(&found, "sentence_function_changed")
+                && !has(&found, "certainty_changed")
+                && !has(&found, "obligation_changed"),
+            "{before} → {after} {found:?}"
+        );
+    }
+}
+
+#[test]
+fn noun_conditions_are_counted_on_both_sides() {
+    let morphology = Morphology::new().unwrap();
+    // 「雨天の場合は」と「雨が降ったら」は、どちらも条件の句。
+    let found = categories(
+        "雨天の場合は、延期します。\n",
+        "雨が降ったら、延期します。\n",
+        &morphology,
+    );
+    assert!(!has(&found, "condition_changed"), "{found:?}");
+    let found = categories(
+        "雨天の場合は、延期します。\n",
+        "延期します。\n",
+        &morphology,
+    );
+    assert_eq!(
+        severity_of(&found, "condition_changed").as_deref(),
+        Some("warn"),
+        "{found:?}"
+    );
+    let found = categories(
+        "その場合は、窓口に連絡します。\n",
+        "窓口に連絡します。\n",
+        &morphology,
+    );
+    assert!(!has(&found, "condition_changed"), "{found:?}");
+}

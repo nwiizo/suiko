@@ -136,3 +136,61 @@ fn imported_phrases_are_found() {
         assert!(hits(body, category, &morphology).is_empty(), "{body}");
     }
 }
+
+/// 標本の反例（形容詞の連用形の並び、倒置、区間のダッシュ）と同じ形の、別の作例。
+#[test]
+fn imported_shape_rules_skip_adjective_runs_inversion_and_range_dashes() {
+    let morphology = Morphology::new().unwrap();
+    for (body, category) in [
+        ("早く、安く、深く。", "bare_verb_chain"),
+        ("来なかった、誰も。", "copy_comma_noun"),
+        ("片づいた、全部。", "copy_comma_noun"),
+        (
+            "名古屋―京都間と京都―神戸間の運賃を比べる。",
+            "dash_insertion",
+        ),
+        ("1―3月と7―9月の売上を比べる。", "dash_insertion"),
+    ] {
+        assert!(hits(body, category, &morphology).is_empty(), "{body}");
+    }
+    for (body, category, expected) in [
+        (
+            "歩く、止まる、また歩く。",
+            "bare_verb_chain",
+            "歩く、止まる、また歩く",
+        ),
+        (
+            "鳴りやまない、拍手。",
+            "copy_comma_noun",
+            "鳴りやまない、拍手",
+        ),
+        (
+            "名古屋―京都間は—今のところ—空いている。",
+            "dash_insertion",
+            "—今のところ—",
+        ),
+    ] {
+        assert_eq!(hits(body, category, &morphology), [expected], "{body}");
+    }
+}
+
+/// coji/natural-japaneseの`calques.py`の2つの型は誤検出が多いため、lintの指摘にせず
+/// `suiko terms --calques`の一覧に出す（tests/calques.rs）。
+#[test]
+fn calques_are_not_lint_findings() {
+    let morphology = Morphology::new().unwrap();
+    assert!(!lint::is_known_rule("calque_word"));
+    let report = lint::analyze(
+        "通知の受け口をキューに置いた。イベントを拾う関数を書く。",
+        &morphology,
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|finding| finding.category != "calque_word")
+    );
+}

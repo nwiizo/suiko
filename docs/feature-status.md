@@ -1,6 +1,6 @@
 # 機能提案への対応状況
 
-2026-10-30 17:26 JST時点の提案を、Suikoの操作と検出の責務へ整理した。以下の「実装済み」は0.4.3の作業ツリーの状態であり、公開済みという意味ではない。実利用の記事群での適合率や、文章品質の優劣を示すものでもない。未完了の実装・評価・配布は[TODO](../TODO.md)で管理する。
+2026-10-30 17:26 JST時点の提案を、Suikoの操作と検出の責務へ整理した。以下の「実装済み」は0.4.4の作業ツリーの状態であり、公開済みという意味ではない。実利用の記事群での適合率や、文章品質の優劣を示すものでもない。未完了の実装・評価・配布は[TODO](../TODO.md)で管理する。
 
 ## 0.4.0の実利用から追加された機能
 
@@ -51,7 +51,8 @@
 | 段落内の文体混在 | 評価中（確度low、v0.4.3から既定で表示）。techの`paragraph_register_mixture`が段落内の少数の異なる文末を示す。エッセイへ適用しない |
 | 同じ文末の反復 | 実装済み（v0.4.3）。`repeated_sentence_ending`が同じ段落の同じ文末（です・ます・である・だ等）の3文以上の連続を、3文目の文末で示す。過去の「た」・「ません」・「のだ」は数えず、それ以外の形の連続は評価中の`repeated_sentence_mode`が扱う |
 | 「AではなくB」の対比 | 実装済み（v0.4.3）。`negated_contrast`が箇所ごとに示し、`antithesis_repetition`は文書全体の要約にする。状態の変化・譲歩・付け足し・二重否定・部分否定は除く |
-| yomiyasu・natural-japaneseの残りの性質 | 評価中（確度low、未リリース）。`bare_verb_chain`・`copy_comma_noun`・`dash_insertion`・`dash_list_ending`・`trailing_colon`・`negation_repetition`・`stock_expression`。`diff`は`role_swapped`・`value_swapped`・`quantifier_removed`・`deadline_removed`を示し、「AかB」→「AとB」と24時制の書き換えを扱う。文書の種類ごとの規則（`slide_comma`）は未実装 |
+| yomiyasu・natural-japaneseの残りの性質 | 評価中（確度low、v0.4.4）。`bare_verb_chain`・`copy_comma_noun`・`dash_insertion`・`dash_list_ending`・`trailing_colon`・`negation_repetition`・`stock_expression`。`diff`は`role_swapped`・`value_swapped`・`quantifier_removed`・`deadline_removed`を示し、「AかB」→「AとB」と24時制の書き換えを扱う。2026-12-06に、`--doc-type`（13種類）と`slide_comma`、`diff`の`person_swapped`・`negation_moved`・`boundary_changed`・`obligation_changed`、`outline --paragraphs`、`terms --calques`を足した。任意のフックは未実装 |
+| ファイルごとの文書の種類、設定で外した件数、Gitの版との`diff` | 実装済み（v0.4.4）。`.suiko.toml`の`[[paths]]`、`stats.suppressed_by_config`、`diff --rev`。`check`での版の指定は未実装 |
 | 評価を担う「重要なのは」 | 実装済み。「以下の点です」等の空の予告はwarn、中身のある評価はinfo。出現だけで削除を促さない |
 
 ## 書式と読みやすさ

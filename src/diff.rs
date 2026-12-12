@@ -26,13 +26,17 @@ use self::arguments::{
     nominalization_added_findings, proper_noun_findings, recipient_added_findings,
     subject_added_findings,
 };
-use self::bindings::{role_swap_findings, value_swap_findings};
-use self::endings::ending_kind;
-use self::modality::{certainty_findings, condition_findings, frequency_findings};
+use self::bindings::{
+    negation_move_findings, person_swap_findings, role_swap_findings, value_swap_findings,
+};
+use self::endings::{ending_kind, unneeded_restated};
+use self::modality::{
+    certainty_findings, condition_findings, frequency_findings, obligation_findings,
+};
 use self::negation::negation_findings;
 use self::protected::protected_findings;
 use self::relations::{causal_findings, choice_findings, contrast_findings, structure_findings};
-use self::scope::{deadline_findings, quantifier_findings};
+use self::scope::{boundary_findings, deadline_findings, quantifier_findings};
 use self::tone::{
     addressee_findings, feeling_findings, promise_findings, register_findings, style_findings,
     tone_findings,
@@ -202,14 +206,19 @@ fn block_raw(units: &[&Unit]) -> String {
 
 /// 文書全体に現れる数値と、変更前の本文。
 struct DocumentValues {
-    numbers_before: BTreeSet<String>,
-    numbers_after: BTreeSet<String>,
+    /// 値ごとの出現数。
+    numbers_before: BTreeMap<String, usize>,
+    numbers_after: BTreeMap<String, usize>,
     text_before: String,
     text_after: String,
 }
 
-fn numbers_in(units: &[Unit]) -> BTreeSet<String> {
-    units.iter().flat_map(|unit| numbers(&unit.text)).collect()
+fn numbers_in(units: &[Unit]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for value in units.iter().flat_map(|unit| numbers(&unit.text)) {
+        *counts.entry(value).or_default() += 1;
+    }
+    counts
 }
 
 fn analyze_region(
@@ -279,6 +288,8 @@ fn analyze_region(
     if kept_before.is_empty() || kept_after.is_empty() {
         return;
     }
+    person_swap_findings(&kept_before, &kept_after, findings);
+    negation_move_findings(&kept_before, &kept_after, findings);
     feeling_findings(&kept_before, &kept_after, findings);
     promise_findings(&kept_before, &kept_after, findings);
     number_findings(&kept_before, &kept_after, document_values, findings);
@@ -287,6 +298,7 @@ fn analyze_region(
     condition_findings(&kept_before, &kept_after, findings);
     quantifier_findings(&kept_before, &kept_after, document_values, findings);
     deadline_findings(&kept_before, &kept_after, findings);
+    boundary_findings(&kept_before, &kept_after, findings);
     identifier_findings(&kept_before, &kept_after, findings);
     quotation_findings(&kept_before, &kept_after, findings);
     citation_findings(&kept_before, &kept_after, findings);
@@ -405,6 +417,7 @@ fn pair_findings(
         contrast_findings(b_unit, last_unit, findings);
         choice_findings(b_unit, last_unit, findings);
         causal_findings(b_unit, last_unit, findings);
+        obligation_findings(b_unit, last_unit, findings);
         if b_unit.kind != UnitKind::Heading
             && last_unit.kind != UnitKind::Heading
             && (b_unit.ability_text != last_unit.ability_text
@@ -417,6 +430,7 @@ fn pair_findings(
                 |kind: &str| matches!(kind, "説明・断定" | "過去" | "体言止め" | "受身・可能");
             let severity = match (before_kind, after_kind) {
                 (b, a) if b == a => None,
+                _ if unneeded_restated(b_unit, last_unit) => None,
                 (b, a) if b == "体言止め" || a == "体言止め" => {
                     (!unmarked(b) || !unmarked(a)).then_some("warn")
                 }

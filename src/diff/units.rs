@@ -69,6 +69,7 @@ pub(super) fn units(raw: &str, morphology: &Morphology) -> Result<Vec<Unit>, Err
         lines[index] =
             crate::markup::mask_review_emphasis(&mask_inline_spans(&strip_line_prefix(line)));
     }
+    super::values::neutralize_marks(&mut lines);
     let joined = lines.join("\n");
     // 引用を文や行に分割する前に除外する。分割後は閉じ括弧だけが残る場合がある。
     let duplicate_commas = crate::markup::duplicate_commas(&joined);
@@ -477,6 +478,39 @@ pub(super) fn content_lemmas(tokens: &[Morpheme]) -> Vec<String> {
         })
         .map(|token| token.normalized().to_owned())
         .collect()
+}
+
+// 同じ相手を指す言い換え。比べる前に左の語を右の語にそろえる（当社は → 弊社は）。
+const SAME_REFERENTS: &[(&str, &str)] = &[
+    ("弊社", "当社"),
+    ("小社", "当社"),
+    ("自社", "当社"),
+    ("貴社", "御社"),
+    ("ユーザー", "利用者"),
+    ("顧客", "利用者"),
+    ("お客様", "利用者"),
+    ("御客様", "利用者"),
+    ("客", "利用者"),
+    ("版", "バージョン"),
+    ("有償", "有料"),
+    ("無償", "無料"),
+    ("チェック", "確認"),
+    ("今", "現在"),
+    ("現行", "現在"),
+    ("現状", "現在"),
+    ("方々", "方"),
+    ("皆", "方"),
+    ("みなさま", "方"),
+    ("みなさん", "方"),
+    ("各位", "方"),
+];
+
+/// 同じ相手を指す言い換えを1つの語にそろえる。
+pub(super) fn referent(form: &str) -> &str {
+    SAME_REFERENTS
+        .iter()
+        .find(|(word, _)| *word == form)
+        .map_or(form, |(_, canonical)| canonical)
 }
 
 pub(super) static URL: LazyLock<Regex> =

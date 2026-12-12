@@ -1,6 +1,6 @@
 ---
 name: suiko
-description: 日本語文書のAI由来の均一さ、翻訳調、不自然さ、論旨、読解負荷を、決定的なRust CLIと目視で診断し、依頼に応じて書く・直す。日本語の学術論文・研究報告では、中心命題、用語、論証、DOCX/PDF納品を監査契約で確認する。Use when the user explicitly mentions suiko, asks whether Japanese text looks AI-generated, requests a naturalness score or final readability pass, wants a Japanese meeting note, report, guide, proposal, email, slide outline, blog, note, essay, academic article, or research report made natural and readable. Do not use for English text, image review, Markdown formatting alone, spelling or terminology normalization alone, or generic argument and author-voice review without a writing or revision task.
+description: 日本語文書のAI由来の均一さ、翻訳調、不自然さ、論旨、読解負荷を、決定的なRust CLIと目視で診断し、依頼に応じて書く・直す。日本語の学術論文・研究報告では、中心命題、用語、論証、DOCX/PDF納品を監査契約で確認する。Use when the user explicitly mentions suiko, asks whether Japanese text looks AI-generated, requests a naturalness score or final readability pass, wants a Japanese meeting note, report, guide, proposal, email, slide outline, blog, note, essay, academic article, or research report made natural and readable, or wants a Japanese commit message, PR description, code comment, or technical document that explains the purpose and rationale of a change. Do not use for English text, image review, Markdown formatting alone, spelling or terminology normalization alone, or generic argument and author-voice review without a writing or revision task.
 license: MIT
 ---
 
@@ -35,6 +35,8 @@ CLI が見つからない場合（`suiko --version` が失敗する場合）は�
 文書タイプは[文書・読者・資料の扱い](references/revision-context.md)の13用途から判断する。用途が不明でも、主体・口調・専門性を推測で作らず標準の推敲を進める。既存の詳細な型が必要なら次を読む。
 
 技術解説・仕様・操作手順・障害報告・技術的なPR説明は、[技術文書の推敲](references/technical-revision.md)を使い、`--genre tech`を指定する。本文だけでなく見出し・箇条書き・表も直す。動作や条件を読み違える表現は、原文・資料に根拠がある範囲で具体化する。エッセイの個人的な表現には同じ基準を一律に適用しない。
+
+コミットメッセージ、PR本文、コードコメント、技術文書で変更や設計の目的と判断理由を書く場合は、新規でも書き直しでも、[目的と判断理由を書く](references/write-rationale.md)の手順で内容を組み立て、選んでから文章にする。
 
 - 議事録: [minutes.md](references/doctypes/minutes.md)
 - 調査・分析レポート: [report.md](references/doctypes/report.md)
@@ -104,7 +106,7 @@ suiko academic <paper.md> --contract <academic-contract.json> \
 
 `lint`は複数ファイルを指定でき、`lint`・`diff`は`-`で標準入力を受け取る。`check`は再確認できるファイルを使う。CIで検出を失敗扱いにする必要がある場合だけ`--fail-on warn`などを使う。通常のfindingは終了コード0、入力・保存エラーは1、`--fail-on`到達は2。`verify`は検査後の変更がある場合も2を返す。
 
-`lint` はカレントディレクトリの `.suiko.toml` を自動検出する。プロジェクトに設定がある場合は、既定ジャンル、severity gate、無効化ルール、理由付きの個別許可をその方針として扱う。CLIの `--genre` と `--fail-on` は設定より優先される。設定を切り分ける必要があるときだけ `--no-config`、別の設定を使うときは `--config <path>` を指定する。設定の新規作成や許可項目の追加は、ユーザーがプロジェクト方針の変更を求めた場合に限る。
+`lint` はカレントディレクトリの `.suiko.toml` を自動検出する。プロジェクトに設定がある場合は、既定ジャンル、severity gate、無効化ルール、理由付きの個別許可をその方針として扱う。CLIの `--genre` と `--fail-on` は設定より優先される。スライド・議事録・メール・台詞のように、文書の種類で普通の書き方が違う原稿では `--doc-type`（`slides`・`minutes`・`mail`・`script` など13種類。一覧は `suiko capabilities --json` の `doc_types`）を指定する。種類に合わせて外した指摘の件数が出るので、外れた規則の中に直したい指摘がないかを確かめる。設定の `[[paths]]` がファイルごとの種類を決めている場合は、それに従う。設定を切り分ける必要があるときだけ `--no-config`、別の設定を使うときは `--config <path>` を指定する。設定の新規作成や許可項目の追加は、ユーザーがプロジェクト方針の変更を求めた場合に限る。
 
 Node.js 20.18以降とnpmが使える場合は、Suikoと同じ対象へtextlintのAI文章presetも実行する。プロジェクトのtextlint設定が同じpresetを有効にしている場合は、ロックされた依存関係と既存の許可設定を尊重して、そのプロジェクトの検査コマンドを一度だけ使う。設定されていない場合は、Skillディレクトリを基準に次の同梱スクリプトを使う。
 

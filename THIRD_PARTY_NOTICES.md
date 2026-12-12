@@ -44,7 +44,7 @@ and endings inside closing brackets, the 「AではなくB、Cでもある」 ex
 the 「〜的には」 connective. The detection is Suiko's own morphological
 implementation; no code is copied.
 
-The next release reimplements further ideas from yomiyasu 3.4.1 (`3979c75`)
+v0.4.4 reimplements further ideas from yomiyasu 3.4.1 (`3979c75`)
 without copying code. From `scripts/yomiyasu_lint.py`: the conditions of
 `bare_verb_chain`, `copy_comma_noun` (including its word lists of modifiers
 and nouns to skip), `trailing_colon`, `dash_insertion`, and `dash_list_ending`;
@@ -54,6 +54,19 @@ and the 「多岐にわたる」「が求められている」 forms of `ai_phra
 quantifier and deadline words (`quantifier`, `deadline`), the 「AかB」→「AとB」
 choice change, the 24-hour time normalization, and the role and value swaps of
 the nested-subject and topic checks (`role_swapped`, `value_swapped`).
+
+It also reimplements, without copying code: the `--doc-type` values and the
+per-type tables of rules to skip, restrict, and turn off; the conditions of
+`slide_comma`; and, from `scripts/yomiyasu_diff.py` and `docs/tools.md`, the
+matching and non-matching forms of the topic checks (`person_swapped`,
+`negation_moved`), the boundary wording (`boundary_changed`), the obligation
+strength (`obligation_changed`), the addressee and scope of guarantees
+(`promise_added`), the ▲/△ sign, masked numbers, and minute-zero times.
+
+`outline --paragraphs` and `terms --calques` adapt the units and word shapes
+of `paragraphs.py` and `calques.py` in coji/natural-japanese
+(`skills/natural-japanese/scripts/`), under the coji license above. The
+`diff --rev` option follows the `--git` usage of its `newfacts.py`.
 
 ```text
 MIT License
