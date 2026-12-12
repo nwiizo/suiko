@@ -161,6 +161,10 @@ struct OutlineArgs {
     /// 段落に番号と行番号を付けた確認用の表を出す（見出し・箇条書きの1項目・表の1行・空行で区切った地の文）
     #[arg(long)]
     paragraphs: bool,
+    /// 段落の表に確認を書き込んだファイル（または「番号: 確認」の行）を照らし、確認が空の段落、
+    /// 文書にない番号、行が変わった段落を示す。どれかがあれば終了コード2。ファイルは1つだけ
+    #[arg(long, value_name = "REVIEW", requires = "paragraphs")]
+    review: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -445,19 +449,50 @@ fn print_paragraphs_human(file: &str, paragraphs: &[outline::Paragraph]) {
     println!("| 番号 | 行 | 種類 | 本文 | 確認 |");
     println!("|---|---|---|---|---|");
     for paragraph in paragraphs {
-        let lines = if paragraph.line == paragraph.end_line {
-            paragraph.line.to_string()
-        } else {
-            format!("{}-{}", paragraph.line, paragraph.end_line)
-        };
+        let lines = paragraph.lines_label();
         let kind = match paragraph.kind {
             "heading" => "見出し",
             "list_item" => "箇条書き",
             "table_row" => "表",
             _ => "段落",
         };
-        let text = paragraph.text.replace('|', "\\|").replace('\n', " ");
+        let text = paragraph.table_text();
         println!("| {} | {lines} | {kind} | {text} |  |", paragraph.number);
+    }
+}
+
+fn print_review_coverage_human(file: &str, review: &str, coverage: &outline::ReviewCoverage) {
+    let numbers = |numbers: &[usize]| {
+        numbers
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("=== paragraphs review: {file} ← {review} ===");
+    println!(
+        "段落 {}件のうち、確認を書いた段落 {}件。確認の中身が正しいかはSuikoは判断しません。",
+        coverage.paragraphs, coverage.reviewed
+    );
+    if !coverage.missing.is_empty() {
+        println!("確認が空の段落: {}", numbers(&coverage.missing));
+    }
+    if !coverage.unknown.is_empty() {
+        println!("今の文書にない番号: {}", numbers(&coverage.unknown));
+    }
+    for changed in &coverage.changed {
+        println!(
+            "行か本文が変わった段落: {}（確認 L{} / 今 L{}）",
+            changed.number, changed.review_lines, changed.lines
+        );
+    }
+    if !coverage.changed.is_empty() || !coverage.unknown.is_empty() {
+        println!(
+            "確認のあとに文書が変わった可能性があります。outline --paragraphs で表を作り直し、変わった段落を読み直してください。"
+        );
+    }
+    if coverage.complete() {
+        println!("すべての段落に確認があります。");
     }
 }
 
@@ -610,6 +645,29 @@ fn execute(cli: Cli) -> Result<ExitCode, Error> {
                 ExitCode::from(2)
             } else {
                 ExitCode::SUCCESS
+            });
+        }
+        Command::Outline(args) if args.review.is_some() => {
+            let [file] = args.files.as_slice() else {
+                return Err(Error::InvalidArguments(
+                    "--review は対象のファイルを1つだけ指定してください".into(),
+                ));
+            };
+            validate_inputs(&args.files)?;
+            let review_path = args.review.as_deref().unwrap_or_default();
+            let coverage = outline::review_coverage(
+                &outline::paragraphs(&read_input(file)?),
+                &read_input(review_path)?,
+            );
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&coverage)?);
+            } else {
+                print_review_coverage_human(file, review_path, &coverage);
+            }
+            return Ok(if coverage.complete() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
             });
         }
         Command::Outline(args) if args.paragraphs => {

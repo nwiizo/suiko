@@ -70,3 +70,87 @@ fn paragraphs_human_output_is_a_table_to_fill() {
         "{stdout}"
     );
 }
+
+/// `--review`: 段落の表に確認を書き終えたかを照らす（coji/natural-japaneseの`coverage.py`と同じく、
+/// 中身は判断せず、空の段落・ない番号・行が変わった段落だけを示す）。
+fn review(document: &str, review: &str) -> (i32, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.md"), document).unwrap();
+    std::fs::write(dir.path().join("review.md"), review).unwrap();
+    let output = cargo_bin_cmd!("suiko")
+        .current_dir(dir.path())
+        .args([
+            "outline",
+            "--paragraphs",
+            "a.md",
+            "--review",
+            "review.md",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        serde_json::from_str(&String::from_utf8(output.stdout).unwrap()).unwrap(),
+    )
+}
+
+const DOCUMENT: &str = "# 見出し\n\n一つ目の段落。\n\n- 項目A\n- 項目B\n";
+
+#[test]
+fn review_of_a_filled_table_is_complete() {
+    let table = "| 番号 | 行 | 種類 | 本文 | 確認 |\n|---|---|---|---|---|\n\
+        | 1 | 1 | 見出し | # 見出し | なし |\n\
+        | 2 | 3 | 段落 | 一つ目の段落。 | 「一つ目」→段落の数 |\n\
+        | 3 | 5 | 箇条書き | - 項目A \\| 補足 | なし |\n\
+        | 4 | 6 | 箇条書き | - 項目B | なし |\n";
+    let document = DOCUMENT.replace("- 項目A", "- 項目A | 補足");
+    let (code, json) = review(&document, table);
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(json["reviewed"], 4);
+}
+
+#[test]
+fn review_reports_empty_rows_and_accepts_number_notes() {
+    // 表を出したままの行は確認が空。「番号: 確認」の行でも書ける。
+    let empty = "| 1 | 1 | 見出し | # 見出し |  |\n| 2 | 3 | 段落 | 一つ目の段落。 |  |\n";
+    let (code, json) = review(DOCUMENT, empty);
+    assert_eq!(code, 2);
+    assert_eq!(json["reviewed"], 0);
+    assert_eq!(json["missing"], serde_json::json!([1, 2, 3, 4]));
+    let (code, json) = review(DOCUMENT, "1: なし\n2：なし\n- 4: なし\n");
+    assert_eq!(code, 2);
+    assert_eq!(json["missing"], serde_json::json!([3]));
+}
+
+#[test]
+fn review_reports_numbers_lines_and_text_that_no_longer_match() {
+    let table = "| 1 | 1 | 見出し | # 見出し | なし |\n| 2 | 3 | 段落 | 一つ目の段落。 | なし |\n\
+        | 3 | 5 | 箇条書き | - 項目A | なし |\n| 4 | 6 | 箇条書き | - 項目B | なし |\n";
+    // 確認のあとに段落を1つ足した文書。番号2と3は行が同じでも本文が替わり、4は行がずれる。
+    // 足した段落の番号5は確認がない。
+    let edited = "# 見出し\n\n前置きを足した。\n\n一つ目の段落。\n\n- 項目A\n- 項目B\n";
+    let (code, json) = review(edited, table);
+    assert_eq!(code, 2);
+    assert_eq!(json["missing"], serde_json::json!([5]));
+    let changed: Vec<_> = json["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(changed, vec![2, 3, 4]);
+    // 段落が減った文書では、書いた番号が今の文書にない。
+    let (code, json) = review("# 見出し\n", table);
+    assert_eq!(code, 2);
+    assert_eq!(json["unknown"], serde_json::json!([2, 3, 4]));
+}
+
+#[test]
+fn review_needs_one_file_and_paragraphs() {
+    let output = cargo_bin_cmd!("suiko")
+        .args(["outline", "a.md", "--review", "r.md"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}

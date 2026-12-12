@@ -93,6 +93,8 @@ suiko terms <file> --json
 suiko lexical-audit <file> --reference <lexical-reference.json> --json
 ```
 
+既存の文書を full で直すときは、`suiko outline <file> --paragraphs > <review.md>`で段落の表を作り、直し始める前にすべての段落の「確認」列を埋める（当たるものがない段落は「なし」）。直し終えたら`suiko outline <file> --paragraphs --review <review.md>`を実行し、確認が空の段落と、直して行か本文が変わった段落を読み直す。この検査は確認を書いたかだけを見る。
+
 学術稿では、段落第一文と節間の橋を`outline`で確認した後、監査契約を作る。契約がある場合は、契約違反を直すか理由を記録し、提出前に`academic`を実行する。
 
 ```sh

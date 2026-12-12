@@ -220,6 +220,159 @@ pub struct Paragraph {
     pub text: String,
 }
 
+impl Paragraph {
+    /// 表の「行」の列に書く形（`12`か`12-14`）。
+    pub fn lines_label(&self) -> String {
+        if self.line == self.end_line {
+            self.line.to_string()
+        } else {
+            format!("{}-{}", self.line, self.end_line)
+        }
+    }
+
+    /// 表の「本文」の列に書く形。区切りの`|`を逃がし、改行を空白にする。
+    pub fn table_text(&self) -> String {
+        self.text.replace('|', "\\|").replace('\n', " ")
+    }
+}
+
+/// 段落ごとの確認を書いたファイルと、今の文書の段落を照らした結果。
+/// coji/natural-japaneseが論理の書き出しで全行を拾ったかを`coverage.py`で確かめるのと同じく、
+/// 確認を書き終えたかだけを機械で確かめる。確認の中身が正しいかは判断しない。
+#[derive(Debug, Default, Serialize)]
+pub struct ReviewCoverage {
+    pub paragraphs: usize,
+    pub reviewed: usize,
+    /// 確認が空か、書かれていない段落の番号。
+    pub missing: Vec<usize>,
+    /// 今の文書にない番号（番号の書き間違いか、段落が減った文書）。
+    pub unknown: Vec<usize>,
+    /// 書いた行か本文が今の文書と違う段落。確認のあとに文書が変わった。
+    pub changed: Vec<ChangedParagraph>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChangedParagraph {
+    pub number: usize,
+    pub review_lines: String,
+    pub lines: String,
+}
+
+impl ReviewCoverage {
+    pub fn complete(&self) -> bool {
+        self.missing.is_empty() && self.unknown.is_empty() && self.changed.is_empty()
+    }
+}
+
+/// 確認の1行。表の行なら、書いたときの行と本文も持つ。
+struct ReviewEntry {
+    number: usize,
+    lines: Option<String>,
+    text: Option<String>,
+    check: String,
+}
+
+/// 確認の1行。`outline --paragraphs`の表の行（確認の列に記入）か、`番号: 確認`の行。
+fn review_entry(line: &str) -> Option<ReviewEntry> {
+    let trimmed = line.trim();
+    if let Some(row) = trimmed.strip_prefix('|') {
+        // 本文の列は`\|`で区切りを逃がしているので、逃がしていない`|`だけで分ける。
+        let mut cells = Vec::new();
+        let mut cell = String::new();
+        let mut escaped = false;
+        for ch in row.chars() {
+            if ch == '|' && !escaped {
+                cells.push(std::mem::take(&mut cell));
+            } else {
+                cell.push(ch);
+            }
+            escaped = ch == '\\' && !escaped;
+        }
+        if !cell.trim().is_empty() {
+            cells.push(cell);
+        }
+        let cell = |index: usize| cells.get(index).map(|cell| cell.trim().to_owned());
+        let full_row = cells.len() >= 5;
+        return Some(ReviewEntry {
+            number: cells.first()?.trim().parse().ok()?,
+            lines: cell(1),
+            text: cell(3).filter(|_| full_row),
+            check: if full_row {
+                cells
+                    .last()
+                    .map(|cell| cell.trim().to_owned())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            },
+        });
+    }
+    let body = trimmed.trim_start_matches(['-', '*', ' ']);
+    let digits = body.find(|ch: char| !ch.is_ascii_digit())?;
+    let rest = body[digits..].trim_start();
+    let check = rest.strip_prefix(':').or_else(|| rest.strip_prefix('：'))?;
+    Some(ReviewEntry {
+        number: body[..digits].parse().ok()?,
+        lines: None,
+        text: None,
+        check: check.trim().to_owned(),
+    })
+}
+
+/// 確認を書いたファイルを照らす。同じ番号が何度あっても、どれかに確認があれば確認済みとする。
+/// 表の行は、行の番号と本文の両方を今の文書と比べる。段落を足すと後ろの行がずれ、
+/// 段落を書き換えると行は同じでも本文が変わるため。
+pub fn review_coverage(paragraphs: &[Paragraph], review: &str) -> ReviewCoverage {
+    let mut written: BTreeMap<usize, ReviewEntry> = BTreeMap::new();
+    for entry in review.lines().filter_map(review_entry) {
+        match written.get_mut(&entry.number) {
+            Some(seen) => {
+                if seen.check.is_empty() {
+                    seen.check = entry.check;
+                }
+                seen.lines = seen.lines.take().or(entry.lines);
+                seen.text = seen.text.take().or(entry.text);
+            }
+            None => {
+                written.insert(entry.number, entry);
+            }
+        }
+    }
+    let mut coverage = ReviewCoverage {
+        paragraphs: paragraphs.len(),
+        ..ReviewCoverage::default()
+    };
+    for paragraph in paragraphs {
+        let Some(entry) = written
+            .get(&paragraph.number)
+            .filter(|entry| !entry.check.is_empty())
+        else {
+            coverage.missing.push(paragraph.number);
+            continue;
+        };
+        coverage.reviewed += 1;
+        let current = paragraph.lines_label();
+        let lines_differ = entry.lines.as_ref().is_some_and(|lines| *lines != current);
+        let text_differs = entry
+            .text
+            .as_ref()
+            .is_some_and(|text| *text != paragraph.table_text());
+        if lines_differ || text_differs {
+            coverage.changed.push(ChangedParagraph {
+                number: paragraph.number,
+                review_lines: entry.lines.clone().unwrap_or_default(),
+                lines: current,
+            });
+        }
+    }
+    coverage.unknown = written
+        .keys()
+        .copied()
+        .filter(|number| *number == 0 || *number > paragraphs.len())
+        .collect();
+    coverage
+}
+
 fn table_delimiter(trimmed: &str) -> bool {
     trimmed.contains('-')
         && trimmed.contains('|')
