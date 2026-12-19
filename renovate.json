@@ -5,9 +5,32 @@
   ],
   "packageRules": [
     {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "GitHub Actions maintenance"
+    },
+    {
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "groupName": "Cargo patches"
+    },
+    {
       "description": "Keep the repackaged Sudachi dependencies aligned with upstream",
-      "matchFileNames": ["crates/suiko-sudachi/**"],
+      "matchFileNames": [
+        "crates/suiko-sudachi/**"
+      ],
       "enabled": false
     }
-  ]
+  ],
+  "prConcurrentLimit": 3
 }

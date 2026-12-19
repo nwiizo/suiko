@@ -33,6 +33,8 @@ fn note_experimental_flag(given: bool) {
 #[command(
     name = "suiko",
     version,
+    propagate_version = true,
+    after_long_help = "原稿を絞り込んでから読む\n  suiko lint docs/*.md --genre tech --summary tsv\n  suiko lint docs/intro.md --genre tech --json\n\n一覧から対象を選び、個別の指摘は前後の文と照らして判断します。",
     about = "日本語文書を決定的に診断し、自然で明晰な推敲を支援する"
 )]
 struct Cli {

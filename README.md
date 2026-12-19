@@ -43,12 +43,12 @@ suiko --version
 Rustを入れずに使う場合は、[GitHub Releases](https://github.com/nwiizo/suiko/releases)から取得できます。対応する環境はmacOS（Apple Silicon / Intel）、Linux（x86_64 / aarch64）、Windows（x86_64）です。各アーカイブにSHA-256ファイルが付きます。
 
 ```sh
-# v0.4.4 / macOS（Apple Silicon）
-curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.4/suiko-v0.4.4-aarch64-apple-darwin.tar.gz
-curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.4.4/suiko-v0.4.4-aarch64-apple-darwin.tar.gz.sha256
-shasum -a 256 -c suiko-v0.4.4-aarch64-apple-darwin.tar.gz.sha256
-tar xzf suiko-v0.4.4-aarch64-apple-darwin.tar.gz
-./suiko-v0.4.4-aarch64-apple-darwin/suiko --version
+# v0.5.0 / macOS（Apple Silicon）
+curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.5.0/suiko-v0.5.0-aarch64-apple-darwin.tar.gz
+curl -fLO https://github.com/nwiizo/suiko/releases/download/v0.5.0/suiko-v0.5.0-aarch64-apple-darwin.tar.gz.sha256
+shasum -a 256 -c suiko-v0.5.0-aarch64-apple-darwin.tar.gz.sha256
+tar xzf suiko-v0.5.0-aarch64-apple-darwin.tar.gz
+./suiko-v0.5.0-aarch64-apple-darwin/suiko --version
 ```
 
 以降の例で`suiko`として実行するには、展開した実行ファイルをPATHの通ったディレクトリへ配置してください。
@@ -549,17 +549,17 @@ Skillからは、[@textlint-ja/textlint-rule-preset-ai-writing](https://github.c
 リポジトリのCIと同じ確認コマンドです。
 
 ```sh
-cargo +1.97 fmt --check
-cargo +1.97 clippy --locked --all-targets --all-features -- -D warnings
-cargo +1.97 test --locked --all-features --all-targets
+cargo +1.100.1 fmt --check
+cargo +1.100.1 clippy --locked --all-targets --all-features -- -D warnings
+cargo +1.100.1 test --locked --all-features --all-targets
 ```
 
 評価用CLI`suiko-eval`と評価データ（コーパス、ラベル付き標本、校正記録）は、このリポジトリを大きくしないよう[suiko-eval](https://github.com/nwiizo/suiko-eval)へ分けています。suiko-evalは隣に置いたsuikoの作業ツリーを参照してビルドするため、未リリースの規則もそのまま評価できます。
 
 ```sh
 cd ../suiko-eval
-cargo +1.97 run --locked -- quality eval/corpus.toml --external
-cargo +1.97 run --locked -- labeled eval/technical-wording.toml
+cargo +1.100.1 run --locked -- quality eval/corpus.toml --external
+cargo +1.100.1 run --locked -- labeled eval/technical-wording.toml
 ```
 
 評価データの準備と閾値の比較は[評価手順](https://github.com/nwiizo/suiko-eval/blob/main/eval/README.md)、リリースごとの変更は[CHANGELOG](https://github.com/nwiizo/suiko/blob/main/CHANGELOG.md)を参照してください。

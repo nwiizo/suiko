@@ -73,9 +73,9 @@ jobs:
           if [[ "$complete" == true ]]; then
             echo "Already published: $name and $name.sha256"
           fi
-      - name: Install Rust 1.97
+      - name: Install Rust 1.100.1
         if: steps.assets.outputs.complete != 'true'
-        run: rustup toolchain install 1.97 --profile minimal && rustup +1.97 target add ${{ matrix.target }}
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup +1.100.1 target add ${{ matrix.target }}
       - name: Cache SudachiDict
         if: steps.assets.outputs.complete != 'true'
         uses: actions/cache@v6
@@ -84,7 +84,7 @@ jobs:
           key: sudachidict-20260723.1-core-v1-b2d8c0c3ece5b524
       - name: Build
         if: steps.assets.outputs.complete != 'true'
-        run: cargo +1.97 build --release --locked --target ${{ matrix.target }}
+        run: cargo +1.100.1 build --release --locked --target ${{ matrix.target }}
       - name: Package (unix)
         if: steps.assets.outputs.complete != 'true' && runner.os != 'Windows'
         shell: bash
