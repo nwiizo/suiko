@@ -135,6 +135,7 @@ fn statements(raw: &str, morphology: &Morphology) -> Result<Vec<Statement>, Erro
             let nouns = tokens
                 .iter()
                 .filter(|token| token.pos(0) == "名詞" && token.pos(1) != "数詞")
+                .filter(|token| !diff::is_clock_period(&sentence.text, token))
                 .map(|token| token.normalized())
                 .filter(|word| {
                     (word.chars().count() >= 2 || word.chars().any(|ch| ch.is_ascii_alphabetic()))

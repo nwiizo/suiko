@@ -3,6 +3,36 @@ use serde_json::Value;
 use suiko::{lint, morphology::Morphology};
 
 #[test]
+fn revision_revocation_effect_needs_an_outcome_not_a_translation_label() {
+    let morphology = Morphology::new().unwrap();
+    for body in ["この設定では失効が効きません。", "失効が効いた。"] {
+        let report = lint::analyze(body, &morphology, Some("tech"), false).unwrap();
+        let hits = report
+            .findings
+            .iter()
+            .filter(|f| f.category == "technical_jargon_metaphor")
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1, "{body}");
+        assert!(hits[0].detail.contains("いつ"));
+        assert!(!hits[0].detail.contains("直訳"));
+    }
+    for body in [
+        "キャッシュが効く。",
+        "失効を取り消すと設定が効く。",
+        "「失効が効かない」とある。",
+    ] {
+        let report = lint::analyze(body, &morphology, Some("tech"), false).unwrap();
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|f| f.category == "technical_jargon_metaphor"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn technical_wording_detects_context_and_inflections() {
     let morphology = Morphology::new().expect("initialize morphology");
     for (body, category, excerpt) in [

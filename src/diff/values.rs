@@ -17,10 +17,13 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?:[<>＜＞≦≧≤≥]=?[ \t]*)?",
         r"(?:約|およそ|おおよそ|最大|最小|最低|最高|最長|最短|少なくとも|せいぜい|合計|延べ)?",
+        // 「3時間」は期間。「15時30分」は時と分を一つの値として照合する。
+        r"(?:[0-9０-９]+[ \t　]*時間|",
+        r"(?:午[前後])?[0-9０-９]{1,2}[ \t　]*時(?:[ \t　]*[0-9０-９]{1,2}[ \t　]*分)?|",
         r"[-−－+＋]?[0-9０-９][0-9０-９,，]*(?:[.．][0-9０-９]+)*",
         r"(?:[万億兆])?",
         r"(?:[ \t]*(?:[%％‰]|[A-Za-z]{1,4}|週間|時間|日間|年間|か月|カ月|ヶ月|ヵ月|回目|件目|番目|文字|ページ|か所|カ所|ヶ所|箇所|段階|種類|世代|件|回|人|名|日|年|月|週|分|秒|倍|割|円|個|つ|本|枚|台|行|桁|字|語|頁|章|節|点|社|番|位|歳|度|期))?",
-        r"(?:以上|以下|未満|以内|前後|程度|ほど|弱|強|超|以降|以前)?",
+        r")(?:以上|以下|未満|以内|前後|程度|ほど|弱|強|超|以降|以前)?",
     ))
     .expect("valid number regex")
 });
@@ -38,7 +41,7 @@ static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
 
 fn normalize_number(text: &str) -> String {
     text.chars()
-        .filter(|ch| !matches!(ch, ',' | '，' | ' ' | '\t'))
+        .filter(|ch| !matches!(ch, ',' | '，' | ' ' | '　' | '\t'))
         .map(|ch| match ch {
             '０'..='９' => char::from_u32(ch as u32 - '０' as u32 + '0' as u32).unwrap_or(ch),
             '．' => '.',
@@ -70,31 +73,39 @@ fn without_period(value: &str) -> String {
 
 // 「午前・午後＋時」。24時制に直しただけの書き換えを、値の変化として数えない。
 static TWELVE_HOUR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(午前|午後)([0-9０-９]{1,2})時").expect("valid twelve-hour regex")
+    Regex::new(r"(午前|午後)[ \t　]*([0-9０-９]{1,2})[ \t　]*時").expect("valid twelve-hour regex")
 });
 
-/// 「午後3時」を「15時」、「午前9時」を「9時」にそろえる。12時を超える値と読めない値はそのまま残す。
+/// 「午後3時」を「15時」、「午前9時」を「9時」にそろえる。午前・午後の12時は推測で換算しない。
 fn twenty_four_hour(text: &str) -> std::borrow::Cow<'_, str> {
     TWELVE_HOUR.replace_all(text, |captures: &regex::Captures| {
         let hour = normalize_number(&captures[2]).parse::<u32>().ok();
         match (&captures[1], hour) {
-            ("午後", Some(hour @ 1..=11)) => format!("{}時", hour + 12),
-            ("午前", Some(hour @ 0..=12)) => format!("{hour}時"),
-            ("午後", Some(12)) => "12時".to_owned(),
-            _ => captures[0].to_owned(),
+            ("午後", Some(hour @ 0..=11)) => format!("{}時", hour + 12),
+            ("午前", Some(hour @ 0..=11)) => format!("{hour}時"),
+            _ => format!("{}{}時", &captures[1], &captures[2]),
         }
     })
 }
 
+/// 数値として照合できる「午前」「午後」は資料照合の名詞に重ねて数えない。
+pub(crate) fn is_clock_period(text: &str, token: &crate::morphology::Morpheme) -> bool {
+    matches!(token.surface.as_str(), "午前" | "午後")
+        && TWELVE_HOUR
+            .find(&text[token.byte_start..])
+            .is_some_and(|time| time.start() == 0)
+}
+
 // 「5時半」。「17時30分」と書き直しただけの推敲を、30分が増えた変化として数えない。「1時間半」は期間なので外れる。
-static HALF_HOUR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([0-9０-９]{1,2})時半").expect("valid half-hour regex"));
+static HALF_HOUR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([0-9０-９]{1,2})[ \t　]*時[ \t　]*半").expect("valid half-hour regex")
+});
 
 fn half_hours(text: &str) -> std::borrow::Cow<'_, str> {
     HALF_HOUR.replace_all(text, "${1}時30分")
 }
 
-// 「18:00」「9:30」の時刻。分が0の時刻は「18時」と同じ値にそろえる。「18:00:00」と比（16:9）は外す。
+// 「18:00」「9:30」の時刻を時・分の表記にする。「18:00:00」と比（16:9）は外す。
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(^|[^0-9０-９:：])([0-9０-９]{1,2})[:：]([0-9０-９]{2})")
         .expect("valid clock regex")
@@ -108,13 +119,7 @@ fn clock_hours(text: &str) -> std::borrow::Cow<'_, str> {
         }) {
             return captures[0].to_owned();
         }
-        let minute = normalize_number(&captures[3]);
-        let time = if minute == "00" {
-            format!("{}時", &captures[2])
-        } else {
-            format!("{}時{}分", &captures[2], &captures[3])
-        };
-        format!("{}{time}", &captures[1])
+        format!("{}{}時{}分", &captures[1], &captures[2], &captures[3])
     })
 }
 
@@ -226,9 +231,9 @@ fn separator_before(head: &str) -> bool {
     }
 }
 
-/// 午前・午後、「半」、「18:00」を「18時」「17時30分」の形にそろえた本文。
+/// 午前・午後、「半」、「18:00」を時・分の表記にそろえた本文。
 fn unified_times(text: &str) -> String {
-    clock_hours(&half_hours(&twenty_four_hour(text))).into_owned()
+    half_hours(&twenty_four_hour(&clock_hours(text))).into_owned()
 }
 
 pub(crate) fn numbers(text: &str) -> Vec<String> {
@@ -255,7 +260,7 @@ pub(crate) fn numbers(text: &str) -> Vec<String> {
         let bracketed = (head.ends_with('[') || head.ends_with("[^"))
             && text[found_match.end()..].starts_with(']');
         if !preceded_by_ascii && !bracketed {
-            found.push(normalize_number(value));
+            found.push(number_value(value));
         }
     }
     found.extend(
@@ -355,6 +360,23 @@ pub(super) fn number_findings(
         keys
     };
     let period_only = !lost.is_empty() && periods(&lost) == periods(&added);
+    // 複数行の変更でも、消えた値と増えた値が一組の文に対応するならその行を示す。
+    let source = (before.len() > 1 && !lost.is_empty() && !added.is_empty())
+        .then(|| {
+            pairs.iter().find(|(old, new)| {
+                let old_values = numbers(&old.text);
+                let new_values = per_unit_numbers(new);
+                lost.iter()
+                    .all(|v| old_values.contains(v) && !new_values.contains(v))
+                    && added
+                        .iter()
+                        .all(|v| new_values.contains(v) && !old_values.contains(v))
+            })
+        })
+        .flatten();
+    let (before, after) = source.map_or((before, after), |(old, new)| {
+        (std::slice::from_ref(old), new.as_slice())
+    });
     findings.extend(item_change(
         "number_changed",
         if period_only { "info" } else { "warn" },
@@ -375,15 +397,16 @@ pub(super) fn number_findings(
 
 // 時刻。午前・午後と「:」をそろえた本文で、「3時間」「14時点」のような期間や時点の語は外す。
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?:^|[^0-9０-９.．])([0-9０-９]{1,2})[ \t]*時(?:([0-9０-９]{1,2})分)?(間|点|代|期)?",
-    )
+    Regex::new(concat!(
+        r"(?P<prefix>^|[^0-9０-９.．])(?P<hour>[0-9０-９]{1,2})[ \t　]*時",
+        r"(?:[ \t　]*(?P<minute>[0-9０-９]{1,2})[ \t　]*分)?(?P<other>間|点|代|期)?",
+    ))
     .expect("valid time regex")
 });
 // 表示に使う、原文のままの時刻。
 static RAW_TIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:午前|午後)?[0-9０-９]{1,2}(?:[ \t]*時(?:[0-9０-９]{1,2}分|半)?|[:：][0-9０-９]{2})",
+        r"(?:午[前後][ \t　]*)?[0-9０-９]{1,2}(?:[ \t　]*時(?:[ \t　]*(?:[0-9０-９]{1,2}[ \t　]*分|半))?|[:：][0-9０-９]{2})",
     )
     .expect("valid raw time regex")
 });
@@ -396,21 +419,40 @@ static WEAK_ROLE: LazyLock<Regex> = LazyLock::new(|| {
 });
 const STOP_WORDS: &[&str] = &["停止", "中止", "休止", "休業", "閉鎖", "不可"];
 
+/// 「約」「以降」などの範囲は残し、時刻だけを始まり・終わりの照合と同じ形にする。
+fn number_value(value: &str) -> String {
+    let value = normalize_number(value);
+    if !value.contains('時') || value.contains("時間") {
+        return value;
+    }
+    TIME.replace(&value, |c: &regex::Captures| {
+        format!("{}{}", &c["prefix"], time_value(c))
+    })
+    .into_owned()
+}
+
+/// 時刻の先頭のゼロと正時の「00分」を省く。「09:05」「9時5分」は同じ値。
+fn time_value(captures: &regex::Captures<'_>) -> String {
+    let component = |digits: &str| {
+        let value = normalize_number(digits);
+        value
+            .strip_prefix('0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or(value)
+    };
+    let hour = component(&captures["hour"]);
+    match captures.name("minute").map(|m| component(m.as_str())) {
+        Some(minute) if minute != "0" => format!("{hour}時{minute}分"),
+        _ => format!("{hour}時"),
+    }
+}
+
 fn times(text: &str) -> Vec<String> {
     let text = unified_times(text);
     TIME.captures_iter(&text)
-        .filter(|captures| captures.get(3).is_none())
-        .map(|captures| {
-            let hour = normalize_number(&captures[1]);
-            let hour = hour.trim_start_matches('0');
-            let hour = if hour.is_empty() { "0" } else { hour };
-            match captures.get(2) {
-                Some(minute) if normalize_number(minute.as_str()) != "00" => {
-                    format!("{hour}時{}分", normalize_number(minute.as_str()))
-                }
-                _ => format!("{hour}時"),
-            }
-        })
+        .filter(|captures| captures.name("other").is_none())
+        .map(|captures| time_value(&captures))
         .collect()
 }
 

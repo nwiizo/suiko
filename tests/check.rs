@@ -50,6 +50,59 @@ fn drafts() -> tempfile::TempDir {
 }
 
 #[test]
+fn revision_record_replays_with_fractional_token_ratios_and_clock_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("before.md"),
+        concat!(
+            "部長が新人が会議で発言することをやめさせた。\n",
+            "担当者が管理者に結果を報告した。\n",
+            "開場は午前9時です。\n受付は午後3時30分です。\n集合は午前8時、解散は午後8時です。\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("final.md"),
+        concat!(
+            "部長が会議で発言することを新人がやめさせた。\n",
+            "管理者が担当者に結果を報告した。\n",
+            "開場は午後9時です。\n受付は15時30分です。\n集合は午後8時、解散は午前8時です。\n",
+        ),
+    )
+    .unwrap();
+    let result = check(&dir, &["--no-config"]);
+    assert_eq!(verify(&dir, &["--replay"], 0)["status"], "current");
+    let findings = result["check"]["report"]["diff"]["findings"]
+        .as_array()
+        .unwrap();
+    let changes = findings
+        .iter()
+        .filter(|f| {
+            matches!(
+                f["category"].as_str(),
+                Some("number_changed" | "value_swapped" | "role_swapped")
+            )
+        })
+        .map(|f| {
+            (
+                f["category"].as_str().unwrap(),
+                f["before_line"].as_u64().unwrap(),
+                f["after_line"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        changes,
+        [
+            ("role_swapped", 1, 1),
+            ("role_swapped", 2, 2),
+            ("number_changed", 3, 3),
+            ("value_swapped", 5, 5)
+        ]
+    );
+}
+
+#[test]
 fn check_records_all_checks_and_verify_can_replay_from_another_directory() {
     let dir = drafts();
     let result = check(&dir, &["--genre", "tech"]);

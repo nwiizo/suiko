@@ -178,6 +178,20 @@ fn technical_wording_start(
     index: usize,
 ) -> Option<(usize, &'static str)> {
     let token = &sentence.tokens[index];
+    // 失効の手続きと利用できなくなる時点は区別が要る。否定形でも同じ点を確認する。
+    if token.pos(0) == "動詞"
+        && token.dictionary_form() == "効く"
+        && let [.., subject, case] = &sentence.tokens[..index]
+        && subject.pos(0) == "名詞"
+        && subject.surface == "失効"
+        && case.pos(1) == "格助詞"
+        && case.surface == "が"
+    {
+        return Some((
+            subject.byte_start,
+            "失効の手続きとその結果を読み分けられるか確認してください。何がいつから使えなくなるはずで、実際にはどうなったか、資料にある範囲で書けます。",
+        ));
+    }
     let (prefixes, needs_context, detail): (&[&str], bool, &str) = match token.dictionary_form() {
         "壊れる" | "失敗" | "捨てる" | "無視" | "失う" | "消える" | "スキップ" | "沈黙"
         | "破棄" | "止まる" => {

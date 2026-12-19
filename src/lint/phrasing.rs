@@ -54,13 +54,26 @@ pub(super) fn translationese_morph_findings(
             );
         if token.surface == "こと"
             && token.pos(0) == "名詞"
+            && index > 0
+            && sentence.tokens[index - 1].pos(0) == "動詞"
+            && sentence.tokens[index - 1].pos(5).starts_with("連体形")
             && particle.pos(0) == "助詞"
             && particle.surface == "が"
             && !causative
             && verb.pos(0) == "動詞"
             && verb.surface.starts_with("でき")
         {
-            let start = sentence.tokens[index.saturating_sub(4)].byte_start;
+            // 目的語に引用されたラベルがあっても、引用の外の可能表現は確認できる。
+            let mut start = sentence.tokens[index - 1].byte_start;
+            if sentence.tokens[index - 1].dictionary_form() == "する"
+                && index >= 2
+                && matches!(
+                    sentence.tokens[index - 2].pos(2),
+                    "サ変可能" | "サ変形状詞可能"
+                )
+            {
+                start = sentence.tokens[index - 2].byte_start;
+            }
             let mut finding = sentence.info_finding(
                 raw_lines,
                 start..verb.byte_end,

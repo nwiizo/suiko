@@ -42,8 +42,8 @@ use self::tone::{
     tone_findings,
 };
 use self::units::{Unit, UnitKind, units};
-pub(crate) use self::values::numbers;
 use self::values::{citation_findings, identifier_findings, number_findings, quotation_findings};
+pub(crate) use self::values::{is_clock_period, numbers};
 use crate::Error;
 use crate::morphology::Morphology;
 

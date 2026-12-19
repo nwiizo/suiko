@@ -109,6 +109,38 @@ fn overlaps_any(finding: &Finding, spans: &[Span]) -> bool {
         .is_some_and(|span| spans.iter().any(|other| span.overlaps(*other)))
 }
 
+/// 文を分割する前の引用範囲を使い、閉じ括弧が次の文や次の行にあっても除外する。
+fn filter_phrasing(findings: &mut Vec<Finding>, masked: &str, genre: Option<&str>) {
+    let experiential = spans_of(findings, "evaluative_ability_past");
+    let repeated = spans_of(findings, "repeated_predicate_phrase");
+    let quotes = crate::markup::quotation_ranges(masked);
+    let starts = std::iter::once(0)
+        .chain(masked.match_indices('\n').map(|(i, _)| i + 1))
+        .collect::<Vec<_>>();
+    findings.retain(|finding| {
+        match finding.category.as_str() {
+            "evaluative_ability_past" if genre == Some("essay") => return false,
+            "translationese" if overlaps_any(finding, &experiential) => return false,
+            "translationese" | "translationese_morph" if overlaps_any(finding, &repeated) => {
+                return false;
+            }
+            "translationese"
+            | "translationese_morph"
+            | "evaluative_ability_past"
+            | "calque_phrase"
+            | "technical_jargon_metaphor"
+            | "repeated_predicate_phrase" => (),
+            _ => return true,
+        }
+        !finding.span.is_some_and(|span| {
+            let start = starts[span.start_line - 1] + span.start_byte;
+            let end = starts[span.end_line - 1] + span.end_byte;
+            let index = quotes.partition_point(|q| q.end <= start);
+            quotes.get(index).is_some_and(|q| q.start < end)
+        })
+    });
+}
+
 /// 機械的に安全と確認した置換候補。`span`の範囲が`preimage`と一致する場合に
 /// 限って適用できる。Suiko自身はファイルを書き換えない。
 #[derive(Clone, Debug, Serialize)]
@@ -399,11 +431,6 @@ pub fn analyze_with_thresholds(
     findings.extend(phrasing::translationese_morph_findings(
         &tokenized, &raw_lines,
     ));
-    let experiential = spans_of(&findings, "evaluative_ability_past");
-    findings.retain(|finding| {
-        !(finding.category == "evaluative_ability_past" && genre == Some("essay")
-            || finding.category == "translationese" && overlaps_any(finding, &experiential))
-    });
     findings.extend(repetition::self_labeling_repetition_findings(
         &tokenized, &raw_lines,
     ));
@@ -442,6 +469,7 @@ pub fn analyze_with_thresholds(
     findings.extend(technical_jargon::technical_jargon_metaphor_findings(
         &tokenized, &raw_lines,
     ));
+    filter_phrasing(&mut findings, &masked, genre);
     findings.extend(abstract_metaphor::abstract_predicate_metaphor_findings(
         &tokenized, &raw_lines,
     ));
