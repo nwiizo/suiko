@@ -81,7 +81,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: resources/system.dic
-          key: sudachidict-20260723.1-core-v1-b2d8c0c3ece5b524
+          key: sudachidict-20261015-core-v1-e815659f6ad6f611
       - name: Build
         if: steps.assets.outputs.complete != 'true'
         run: cargo +1.100.1 build --release --locked --target ${{ matrix.target }}

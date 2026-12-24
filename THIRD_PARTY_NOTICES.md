@@ -114,20 +114,20 @@ favor of the official crate once upstream publishes one.
 
 The binary embeds the SudachiDict system dictionary at build time:
 
-- dictionary: SudachiDict 20260723.1 `core`, V1 format (`system.dic`)
+- dictionary: SudachiDict 20261015 `core`, V1 format (`system.dic`)
 - source: https://github.com/WorksApplications/SudachiDict
-  (official PyPI wheel `sudachidict_core-20260723.1-py3-none-any.whl`,
-  extracted as ZIP without running Python; lexicon contents unchanged from 20260723)
+  (official PyPI wheel `sudachidict_core-20261015-py3-none-any.whl`,
+  extracted as ZIP without running Python)
 - license: Apache License 2.0
 - SHA-256 (wheel):
-  `2b711055dca03423869e491eca0ddbe3e17c4d7418ed738fd7c75d4e0eb9e4b1`
+  `6d7774b518e64c88a0578975d569590b3dae3b3c834f166486aa611879ee9d98`
 - SHA-256 (`system.dic`):
-  `b2d8c0c3ece5b5244c3db66c5be9e36dd1f7d73f6e7e6ce68c4ef2ee8640c95b`
+  `e815659f6ad6f6118725103d47d317d660276ff3a15f668f8fc123ec3c4e6646`
 
 SudachiDict's LEGAL notice states that parts of its lexicon and connection
 matrix derive from UniDic (Copyright (c) 2011-2013, The UniDic Consortium),
 distributed under a BSD-style license. Other entries derive from NEologd.
-The full upstream notices (`LEGAL` from the SudachiDict v20260723.1 tag and
+The full upstream notices (`LEGAL` from the SudachiDict v20261015 tag and
 `LICENSE-2.0.txt` from the wheel) are included in `data/sudachidict/` in the
 source crate and `sudachidict/` in binary release archives. The wheel does not
 include `LEGAL`, so it is retained separately. The dictionary is fetched and
