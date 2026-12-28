@@ -35,6 +35,7 @@ mod shapes;
 mod similes;
 mod slide_comma;
 mod technical_jargon;
+mod term_calques;
 mod word_rules;
 
 use std::collections::{BTreeMap, BTreeSet};

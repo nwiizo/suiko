@@ -10,7 +10,8 @@ use crate::morphology::Morpheme;
 
 use super::morph::TokenizedSentence;
 
-/// 一覧の1件。`kind`は`place`（場所のたとえの名詞）か`verb`（機械の処理に当てた動詞）。
+/// 一覧の1件。`kind`は`place`（場所のたとえの名詞）、`verb`（機械の処理に当てた動詞）、
+/// `term`（英語の術語に漢字を当てた名詞）。
 #[derive(Clone, Debug, Serialize)]
 pub struct Calque {
     pub line: usize,
@@ -424,6 +425,15 @@ pub(super) fn candidates(tokenized: &[TokenizedSentence]) -> Vec<Calque> {
                 line: sentence.line,
                 kind: "verb",
                 word: sentence.excerpt(noun.byte_start, token.byte_end),
+                sentence: sentence_excerpt(sentence),
+            });
+        }
+        // 英語の術語に漢字を当てた名詞（yomiyasuの型4・型5）。文の表記の形と文脈の語で決める。
+        for word in super::term_calques::find(&sentence.raw_text) {
+            candidates.push(Calque {
+                line: sentence.line,
+                kind: "term",
+                word,
                 sentence: sentence_excerpt(sentence),
             });
         }

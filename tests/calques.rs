@@ -168,3 +168,52 @@ fn the_terms_command_lists_candidates_with_the_two_questions() {
         .assert()
         .code(2);
 }
+
+/// 英語の術語に漢字を当てた名詞（yomiyasuの型4・型5）。yomiyasuの試験の文で、挙げる文と挙げない文が
+/// 元と同じになることを確かめる。漢字1字の語は文字どおりの意味でもよく使うので、形と文脈の語の条件の
+/// どちらかを緩めると、木の枝や作文の題に当たる。
+#[test]
+fn literal_term_calques_follow_the_yomiyasu_examples() {
+    let morphology = Morphology::new().unwrap();
+    let table = fs::read_to_string("tests/fixtures/upstream/yomiyasu-calque-terms.tsv").unwrap();
+    let mut mismatches = Vec::new();
+    let mut rows = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let (expected, sentence) = line.split_once('\t').unwrap();
+        rows += 1;
+        let found: Vec<String> = lint::calque_candidates(sentence, &morphology)
+            .unwrap()
+            .into_iter()
+            .filter(|calque| calque.kind == "term")
+            .map(|calque| calque.word)
+            .collect();
+        if (expected == "mark") == found.is_empty() {
+            mismatches.push(format!("{expected}: {sentence} {found:?}"));
+        }
+    }
+    assert!(rows >= 240, "{rows}");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn literal_term_calques_name_the_matched_word() {
+    for (body, expected) in [
+        (
+            "作業用の枝は feature/x で、まだコミットしていません。",
+            vec!["枝"],
+        ),
+        ("CI の門で、lint の結果を確かめます。", vec!["門"]),
+        ("背景ジョブの数を、夜だけ減らします。", vec!["背景ジョブ"]),
+        (
+            "表の下罫が二重に見えるので、CSS の border を一本にします。",
+            vec!["下罫"],
+        ),
+    ] {
+        let found: Vec<String> = words(body)
+            .into_iter()
+            .filter(|(kind, _)| *kind == "term")
+            .map(|(_, word)| word)
+            .collect();
+        assert_eq!(found, expected, "{body}");
+    }
+}
