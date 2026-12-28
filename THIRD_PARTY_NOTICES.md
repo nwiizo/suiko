@@ -70,6 +70,15 @@ with wider shapes for time swaps, swaps across merged or split sentences,
 start and end roles of times, a time lost from one of two sentences, 「半」 as
 thirty minutes, continuity and no-cost assurances as guarantees with one-to-one
 matching, and the customer-to-user change of the guarantee target.
+From yomiyasu 3.6.0 and 3.6.1 (`c39bffb`), the `term` entries of
+`suiko terms --calques` reimplement, without copying code, the conditions of
+the type 4 and type 5 `calque` checks in `scripts/yomiyasu_lint.py` (the
+single-kanji words and the multi-kanji terms, their shapes, context words,
+and exclusions). `tests/fixtures/upstream/yomiyasu-calque-terms.tsv` holds
+example sentences taken from yomiyasu's tests under its MIT license. The
+request check in `src/diff/requests.rs` reimplements the 3.6.1 conditions
+(issue #110) for question-form requests restated with the requested action
+negated, without copying code.
 `outline --paragraphs --review` follows the coverage check of
 `skills/critical-thinking/scripts/coverage.py` in coji/natural-japanese.
 

@@ -491,6 +491,8 @@ suiko outline draft.md --paragraphs --review review.md
 
 `terms --calques`は、仕組みを場所にたとえた名詞（依存先、受け口）と、機械の処理に当てた動きの動詞（APIを叩く、CIを回す）の候補を一覧にします。誤検出を含むので`lint`の指摘には入れていません。1件ずつ、読み手の分野で決まった呼び名か、その動詞だけで何が起きるかが分かるかを確かめ、当てはまらないものだけを直します。どちらも[natural-japanese](https://github.com/coji/natural-japanese)の`paragraphs.py`と`calques.py`を元にしています。
 
+`terms --calques`は、英語の術語に漢字を当てた名詞も`term`として挙げます。gitのbranchに当てた「枝」、処理の流れのstageに当てた「段」、CIやレビューのgateに当てた「門」、versionに当てた「版」、titleに当てた「題」と、「背景実行」「基準線」「根因」のような2字以上の語です。漢字1字の語は文字どおりの意味でもよく使うので、「作業用の枝」「CI の門」のように技術の文書でしか使わない形か、同じ文にgit・CI・CSSなどの語があるときだけ挙げます。それでも「剪定の作業用の枝」のような文には当たります。その分野の人が仕様や手順書に書く呼び名か（「ブランチ」「ステージ」「ゲート」）を確かめてから直してください。条件は[yomiyasu](https://github.com/nanaism/yomiyasu)の`calque`の型4・型5を元にしています。
+
 `terms --audit`は用語候補を複数ファイルで集計し、Sudachiの正規化表記を使って「サーバー／サーバ」等の表記揺れをまとめます。置換や辞書への書き込みは行いません。
 
 `lexical-audit`は、一般名詞複合語の頻度や語彙の揺れを、明示した参照JSONと照合します。[参照データの例](https://github.com/nwiizo/suiko/blob/main/data/lexical-reference-v1.json)は動作確認用の小標本です。次の例はリポジトリ直下で実行します。

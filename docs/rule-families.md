@@ -161,4 +161,11 @@ W0〜W7を実装した。値はsuiko-evalの[実行比較](https://github.com/nw
 | 継続利用・費用なし・据え置きの保証、原文の句との1対1の対応、客から使う人への相手の替わり | yomiyasu diffの3.5.0 | 照合。`promise_added`の拡張 |
 | 段落ごとの確認を書き終えたか | natural-japanese critical-thinkingの`coverage.py` | `outline --paragraphs --review`（規則ではない） |
 
+2026-12-28に、yomiyasu 3.6.0・3.6.1から次を足した。
+
+| 取り込んだ性質 | 元 | Suikoの族と規則 |
+|---|---|---|
+| 英語の術語に漢字を当てた名詞（枝・段・門・版・題・印・頭・罫、背景実行・基準線・根因など） | yomiyasu `calque`の型4・型5（3.6.0の「枝」の形を含む） | `terms --calques`の`term`（規則ではない）。形だけでは植物や木構造の文にも当たるため |
+| 問いの形の依頼を、頼む動作を打ち消した依頼に言い直した書き換え | yomiyasu diffの3.6.1（issue #110） | 照合。`negation_changed`の拡張 |
+
 入れていないもの: yomiyasuの任意のフックと、誓いの中身の比べは未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。
