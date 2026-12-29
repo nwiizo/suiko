@@ -136,7 +136,7 @@ finding は疑いであって命令ではない。該当行と周辺文脈を読
 - 禁止語・LLM常套句: [forbidden-patterns.md](references/forbidden-patterns.md)
 - 抽象比喩: [revision-guide.md](references/revision-guide.md)
 - 翻訳調・英語統語: [translationese.md](references/translationese.md)
-- 修正方針と判断台帳: [revision-guide.md](references/revision-guide.md)
+- 修正方針と判断の記録: [revision-guide.md](references/revision-guide.md)
 - 読みやすさの原則: [readability-principles.md](references/readability-principles.md)
 - 読解負荷の詳細: [readability-antipatterns.md](references/readability-antipatterns.md)
 - ジャンル差: [genre-notes.md](references/genre-notes.md)
@@ -147,7 +147,7 @@ finding は疑いであって命令ではない。該当行と周辺文脈を読
 
 ## 既存の校正工程との境界
 
-既存の校正設定や用語辞書はプロジェクト規約として尊重し、Suikoで置き換えない。Suikoは形態素列、文書内の反復、構造、読解負荷を受け持つ。textlintのAI文章presetはMarkdown AST上の定型表現、強調、箇条書き、コロン接続を補う。両方が同じ箇所を指した場合は、判断台帳では一つの修正として扱い、同じ修正を二重に適用しない。一般的な表記規則や製品名の正規化は既存の工程へ残す。
+既存の校正設定や用語辞書はプロジェクト規約として尊重し、Suikoで置き換えない。Suikoは形態素列、文書内の反復、構造、読解負荷を受け持つ。textlintのAI文章presetはMarkdown AST上の定型表現、強調、箇条書き、コロン接続を補う。両方が同じ箇所を指した場合は、判断の記録では一つの修正として扱い、同じ修正を二重に適用しない。一般的な表記規則や製品名の正規化は既存の工程へ残す。
 
 ## 5. 最終稿を検査して提出する
 

@@ -17,4 +17,4 @@ suiko-eval feedback decisions.json
 
 編集判断を評価へ戻す依頼では、`schema_version: 1`のJSONの`decisions`配列に、各判断の`id`・`file`・`source_sha256`・`category`・`line`・`decision`・`reason`を記録する。`decision`は`accepted`・`retained`・`deferred`・`unreviewed`・`unaddressable`。未確認以外には理由を付ける。`suiko-eval feedback`は別リポジトリ（nwiizo/suiko-eval）のCLIで、suikoの配布物には含まれない。
 
-採用率の分母は採用＋維持で、保留・未確認・対応不能を混ぜない。判断済みの割合も読む。本文の差分がないことから不採用と推測せず、維持した指摘をすべて誤検出と呼ばない。通常の推敲で全指摘の台帳作成を追加の義務にしない。
+採用率の分母は採用＋維持で、保留・未確認・対応不能を混ぜない。判断済みの割合も読む。本文の差分がないことから不採用と推測せず、維持した指摘をすべて誤検出と呼ばない。通常の推敲で全指摘の一覧作成を追加の義務にしない。
