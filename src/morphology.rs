@@ -8,8 +8,23 @@ use sudachi::dic::storage::{Storage, SudachiDicData};
 
 use crate::Error;
 
+/// 中身のバイト列を、`Align`の境界に置くための入れ物。
+#[repr(C)]
+struct AlignedAs<Align, Bytes: ?Sized> {
+    _align: [Align; 0],
+    bytes: Bytes,
+}
+
 // build.rs がSHA-256を検証した SudachiDict をバイナリへ埋め込む。
-static SYSTEM_DICTIONARY: &[u8] = include_bytes!(env!("SUIKO_SUDACHI_DICT_FILE"));
+// `include_bytes!`は1バイト境界にしか揃えない。Sudachiは辞書の接続表・語の情報・trieを
+// u16〜u64の配列として直接読み、境界に合わないときは辞書の大半を複製する（CowArray::from_bytes）。
+// 境界はリンクのたびに偶然決まり、外れたビルドは実行ごとに約270MBを複製して約60ms遅かったので、
+// 8バイト境界に固定する。
+static ALIGNED_DICTIONARY: &AlignedAs<u64, [u8]> = &AlignedAs {
+    _align: [],
+    bytes: *include_bytes!(env!("SUIKO_SUDACHI_DICT_FILE")),
+};
+static SYSTEM_DICTIONARY: &[u8] = &ALIGNED_DICTIONARY.bytes;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Morpheme {
@@ -115,5 +130,17 @@ impl Morphology {
                 reading: morpheme.reading_form().to_owned(),
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SYSTEM_DICTIONARY;
+
+    // 辞書がu64の境界からずれると、Sudachiは辞書を読み込むたびに大半を複製する。
+    #[test]
+    fn embedded_dictionary_starts_on_a_u64_boundary() {
+        let address = SYSTEM_DICTIONARY.as_ptr() as usize;
+        assert_eq!(address % std::mem::align_of::<u64>(), 0);
     }
 }
