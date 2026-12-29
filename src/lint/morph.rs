@@ -86,6 +86,56 @@ pub(super) fn tokenize(
         .collect()
 }
 
+/// 行内のbyte位置を含むtoken。文字列や正規表現で見つけた箇所を、品詞と語の境界で確かめるために使う。
+pub(super) struct TokenAt<'a> {
+    pub(super) tokens: &'a [Morpheme],
+    pub(super) index: usize,
+    /// 位置がtokenの先頭に重なる。偽なら、一致は別の語の途中から始まっている。
+    pub(super) at_start: bool,
+}
+
+impl<'a> TokenAt<'a> {
+    /// 空白を飛ばした前後のtoken。
+    pub(super) fn previous(&self) -> Option<&'a Morpheme> {
+        self.tokens[..self.index]
+            .iter()
+            .rev()
+            .find(|token| token.pos(0) != "空白")
+    }
+
+    pub(super) fn following(&self, skip: usize) -> Option<&'a Morpheme> {
+        self.tokens[self.index + 1..]
+            .iter()
+            .filter(|token| token.pos(0) != "空白")
+            .nth(skip)
+    }
+}
+
+/// 文は行ごとに切り、本文はmasked行と同じbyte配置なので、行番号と行内byteで引ける。
+/// 文の外（見出し・箇条書きなど、文として切らない行）は`None`を返し、呼び出し側は表層の判定を保つ。
+pub(super) fn token_at(
+    tokenized: &[TokenizedSentence],
+    line: usize,
+    line_byte: usize,
+) -> Option<TokenAt<'_>> {
+    let first = tokenized.partition_point(|sentence| sentence.line < line);
+    tokenized[first..]
+        .iter()
+        .take_while(|sentence| sentence.line == line)
+        .find_map(|sentence| {
+            let byte = line_byte.checked_sub(sentence.line_byte_start)?;
+            let index = sentence
+                .tokens
+                .iter()
+                .position(|token| token.byte_start <= byte && byte < token.byte_end)?;
+            Some(TokenAt {
+                tokens: &sentence.tokens,
+                index,
+                at_start: sentence.tokens[index].byte_start == byte,
+            })
+        })
+}
+
 pub(super) fn significant_tokens(tokens: &[Morpheme]) -> &[Morpheme] {
     let start = tokens
         .iter()

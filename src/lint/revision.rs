@@ -387,11 +387,33 @@ fn operation_condition(tokens: &[&Morpheme], index: usize) -> Option<usize> {
     None
 }
 
+/// 「について」「として」「を通して」のように、格助詞と動詞の連用形でできた複合の助詞の「て」。
+/// 後ろの「見る」「置く」は補助動詞ではなく本動詞になる（「影響について見る」「選択肢として置く」）。
+fn compound_particle_te(tokens: &[Morpheme], te: usize) -> bool {
+    let (Some(case), Some(verb)) = (
+        te.checked_sub(2).map(|i| &tokens[i]),
+        te.checked_sub(1).map(|i| &tokens[i]),
+    ) else {
+        return false;
+    };
+    case.pos(1) == "格助詞"
+        && verb.pos(0) == "動詞"
+        && matches!(
+            (case.surface.as_str(), verb.dictionary_form()),
+            (
+                "に",
+                "つく" | "とる" | "対する" | "関する" | "おく" | "よる"
+            ) | ("と", "する")
+                | ("を", "通す" | "通ずる" | "通じる")
+        )
+}
+
 fn kana_replacement(tokens: &[Morpheme], index: usize) -> Option<String> {
     let token = &tokens[index];
     let previous = index.checked_sub(1).map(|i| &tokens[i]);
     let after_te = previous
-        .is_some_and(|t| t.pos(1) == "接続助詞" && matches!(t.surface.as_str(), "て" | "で"));
+        .is_some_and(|t| t.pos(1) == "接続助詞" && matches!(t.surface.as_str(), "て" | "で"))
+        && !compound_particle_te(tokens, index - 1);
     if after_te
         && token.pos(0) == "動詞"
         && matches!(

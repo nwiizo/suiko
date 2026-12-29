@@ -172,13 +172,20 @@ pub(super) fn ngram_analysis(
             if tokens.len() < 2 {
                 return None;
             }
+            // URLだけの行は文ではない。「https」「:」を、項目名とコロンの定型として数えない。
+            if matches!(tokens[0].surface.as_str(), "http" | "https") && tokens[1].surface == ":" {
+                return None;
+            }
             let lead = format!("{}{}", tokens[0].surface, tokens[1].surface);
             // 「確認待ちが」のような名詞主題の反復は本文の題材そのもので、
             // 「ただ、」「ここで」のような接続詞・副詞・指示語の反復とは読み直す
             // 価値が違う。「今回は」のような副詞可能の名詞は後者に含める。
+            // 数詞で始まる行（「9.9%」「2020年」）は、図表から残った数値や年次の列で、
+            // 書き出しの癖ではない。名詞主題と同じく報告しない。
             let noun_topic = (tokens[0].pos(0) == "名詞"
-                && matches!(tokens[0].pos(1), "普通名詞" | "固有名詞")
-                && tokens[0].pos(2) != "副詞可能")
+                && (matches!(tokens[0].pos(1), "普通名詞" | "固有名詞")
+                    && tokens[0].pos(2) != "副詞可能"
+                    || tokens[0].pos(1) == "数詞"))
                 || (tokens[0]
                     .surface
                     .chars()

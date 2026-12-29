@@ -400,7 +400,7 @@ pub fn analyze_with_thresholds(
     findings.extend(patterns::technical_surface_findings(raw, genre));
     findings.extend(patterns::duplicate_comma_findings(&masked, &raw_lines));
     findings.extend(patterns::instruction_residue_findings(&split, &raw_lines));
-    findings.extend(patterns::forbidden_findings(&masked, raw));
+    findings.extend(patterns::forbidden_findings(&masked, raw, &tokenized));
     findings.extend(patterns::translationese_findings(&masked, raw));
     findings.extend(shapes::sentence_shape_findings(&tokenized, &raw_lines));
     findings.extend(shapes::dash_findings(&masked, &raw_lines));
@@ -414,7 +414,9 @@ pub fn analyze_with_thresholds(
         critical_above,
     ));
     findings.extend(contrast::negated_contrast_findings(&tokenized, &raw_lines));
-    findings.extend(patterns::english_syntax_findings(&masked, raw, &split));
+    findings.extend(patterns::english_syntax_findings(
+        &masked, raw, &split, &tokenized,
+    ));
     findings.extend(phrasing::translationese_morph_findings(
         &tokenized, &raw_lines,
     ));
