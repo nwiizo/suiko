@@ -28,6 +28,7 @@ mod relations;
 mod repetition;
 mod revision;
 mod revision_lexicon;
+mod role_words;
 mod sensory_roles;
 mod sensory_terms;
 mod sentence_endings;
@@ -291,6 +292,23 @@ fn rule_sentences(raw: &str, masked: &str) -> Vec<crate::text::Sentence> {
     split
 }
 
+/// 散文の規則が読まない見出し・箇条書き・表の文。引用・コード・参考文献は除いたまま。
+fn structural_sentences(
+    raw: &str,
+    prose: &[crate::text::Sentence],
+    morphology: &Morphology,
+) -> Result<Vec<morph::TokenizedSentence>, Error> {
+    let prose_lines = prose
+        .iter()
+        .map(|sentence| sentence.line)
+        .collect::<std::collections::BTreeSet<_>>();
+    let units = crate::text::revision_sentences(raw)
+        .into_iter()
+        .filter(|sentence| !prose_lines.contains(&sentence.line))
+        .collect::<Vec<_>>();
+    morph::tokenize(&units, morphology)
+}
+
 /// 仕組みを場所にたとえた名詞と、機械の処理に当てた動きの動詞の候補（`suiko terms --calques`）。
 /// 誤検出を含む前提の一覧で、lintの指摘には含めない。lintと同じ範囲（除外範囲・コードを除く）を読む。
 pub fn calque_candidates(raw: &str, morphology: &Morphology) -> Result<Vec<Calque>, Error> {
@@ -417,6 +435,12 @@ pub fn analyze_with_thresholds(
     ));
     findings.extend(sensory_terms::vague_sensory_findings(
         &tokenized, &raw_lines,
+    ));
+    // 語の役割は段落でも見出し・箇条書き・表でも同じなので、散文の規則が読まない行も読む。
+    let structural = structural_sentences(raw, &split, morphology)?;
+    findings.extend(role_words::findings(
+        tokenized.iter().chain(&structural),
+        &raw_lines,
     ));
     findings.extend(phrasing::copy_fragment_findings(&tokenized, &raw_lines));
     findings.extend(sensory_roles::findings(&tokenized, &raw_lines));

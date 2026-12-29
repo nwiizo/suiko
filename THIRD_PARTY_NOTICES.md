@@ -78,7 +78,10 @@ and exclusions). `tests/fixtures/upstream/yomiyasu-calque-terms.tsv` holds
 example sentences taken from yomiyasu's tests under its MIT license. The
 request check in `src/diff/requests.rs` reimplements the 3.6.1 conditions
 (issue #110) for question-form requests restated with the requested action
-negated, without copying code.
+negated, without copying code. The `inflated_role_word` rule follows the
+"role words" entry of `references/slop-catalog.md` and the `正本`, `台帳`,
+and `ゲート` entries of `scripts/yomiyasu_lint.py` (the words and their literal
+exclusions); it reads words from Sudachi morphemes and does not copy code.
 `outline --paragraphs --review` follows the coverage check of
 `skills/critical-thinking/scripts/coverage.py` in coji/natural-japanese.
 

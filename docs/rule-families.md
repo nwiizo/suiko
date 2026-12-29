@@ -19,7 +19,7 @@ Suikoの規則を、直すときに書き手が決めることで7つの族に�
 |---|---|---|---|
 | 意味（`meaning`） | 精読したとき、何を指すかが一つに定まるか | `elaborate_simile`・`sensory_role_mismatch`・`explanatory_metaphor`・`compressed_relation`・`copy_fragment`、任意の`suiko meaning` | 箇所 |
 | 型（`pattern`） | 同じ形を続ける理由があるか | 文末・文頭・構文・対比・体言止めの連続、述語句の反復 | 箇所（連続の先頭と対応行） |
-| 語（`wording`） | その語の代わりに、動作・対象・根拠を直接書けるか | `abstract_metaphor`・`vague_sensory_term`・`technical_jargon_metaphor`・`calque_phrase`・`translationese`・`redundant_light_verb`・`forbidden_phrase`・`hype_expression`・`vague_loanword`・`word_usage` | 箇所 |
+| 語（`wording`） | その語の代わりに、動作・対象・根拠を直接書けるか | `abstract_metaphor`・`vague_sensory_term`・`inflated_role_word`・`technical_jargon_metaphor`・`calque_phrase`・`translationese`・`redundant_light_verb`・`forbidden_phrase`・`hype_expression`・`vague_loanword`・`word_usage` | 箇所 |
 | 区切り（`punctuation`） | 読点・記号・書式が、掛かり先や表示に必要か | `short_topic_comma`・`short_object_comma`・`duplicate_comma`・`bold_not_rendered`・`heading_colon`・`mixed_latin_spacing`・絵文字・ダッシュ | 箇所 |
 | 読解負荷（`reading_load`） | 一文を読み終えるまでに、読み手が何を保留するか | `sentence_too_long`・`buried_list`・`kanji_run`・`double_negative`・`no_chain`・`long_attributive_span`・`no_comma_sentence`・`sentence_in_paren` | 箇所 |
 | 文書の傾向（`profile`） | 文書全体のそろい方が、内容から来ているか | `low_burstiness`・`low_sentence_variance`・`uniform_paragraph_structure`・語彙多様性・太字と箇条書きの比率 | 文書全体 |
@@ -161,11 +161,12 @@ W0〜W7を実装した。値はsuiko-evalの[実行比較](https://github.com/nw
 | 継続利用・費用なし・据え置きの保証、原文の句との1対1の対応、客から使う人への相手の替わり | yomiyasu diffの3.5.0 | 照合。`promise_added`の拡張 |
 | 段落ごとの確認を書き終えたか | natural-japanese critical-thinkingの`coverage.py` | `outline --paragraphs --review`（規則ではない） |
 
-2026-12-28に、yomiyasu 3.6.0・3.6.1から次を足した。
+2026-12-28と29に、yomiyasu 3.6.0・3.6.1と、その語の一覧から次を足した。
 
 | 取り込んだ性質 | 元 | Suikoの族と規則 |
 |---|---|---|
 | 英語の術語に漢字を当てた名詞（枝・段・門・版・題・印・頭・罫、背景実行・基準線・根因など） | yomiyasu `calque`の型4・型5（3.6.0の「枝」の形を含む） | `terms --calques`の`term`（規則ではない）。形だけでは植物や木構造の文にも当たるため |
 | 問いの形の依頼を、頼む動作を打ち消した依頼に言い直した書き換え | yomiyasu diffの3.6.1（issue #110） | 照合。`negation_changed`の拡張 |
+| 原文・記録・確認を「正本」「台帳」「ゲート」と大きく呼ぶ語 | yomiyasu `slop-catalog.md`の「役割を大げさに呼ぶ語」と、`yomiyasu_lint.py`の`正本`・`台帳`・`ゲート`の除外 | 語（`inflated_role_word`、評価中）。文字列ではなく形態素で語を取り、複合語（住民基本台帳、ゲートウェイ、不正本文）を巻き込まない。「契約」は、決まりを契約と呼ぶ形と、設計やデータの契約を形で区別できないので入れていない |
 
 入れていないもの: yomiyasuの任意のフックと、誓いの中身の比べは未実装で、[TODO](../TODO.md)に残した。埋め込みモデルとLLMの採点は、これまでどおり取り込まない。
