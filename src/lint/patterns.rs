@@ -207,6 +207,12 @@ pub(super) fn forbidden_findings(
                 if phrase.ends_with('と') && line[byte_start + phrase.len()..].starts_with('き') {
                     continue;
                 }
+                // 「エンドポイントは」「チェックポイントは」の中の「ポイントは」は、別の語の一部。
+                if *phrase == "ポイントは"
+                    && token_at(tokenized, line_no, byte_start).is_some_and(|token| !token.at_start)
+                {
+                    continue;
+                }
                 if phrase_carries_content(phrase, token_at(tokenized, line_no, byte_start).as_ref())
                 {
                     continue;

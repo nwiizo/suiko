@@ -157,3 +157,43 @@ fn loanword_named_by_a_preceding_noun_is_not_vague() {
         &morphology,
     );
 }
+
+#[test]
+fn nominal_koto_and_compound_point_are_not_reported() {
+    let morphology = Morphology::new().unwrap();
+    // 「同じことができる」「以下のことができる」の「こと」は名詞句で、動作を「ことができる」で
+    // 言い換えた形ではない。例はnekoruri/nekoruri-writing-style（MIT）の`l1-verbose-can`のokと、
+    // 評価コーパスの人の文書から取った。
+    assert_silent(
+        &[
+            "同じことができます。",
+            "普通のことができない。",
+            "結論以下のことができると便利でした。",
+        ],
+        "translationese_morph",
+        &morphology,
+    );
+    assert_fires(
+        &[
+            "この設定により再試行を止めることができます。",
+            "別のリージョンから復元することができます。",
+        ],
+        "translationese_morph",
+        &morphology,
+    );
+    // Sudachiは「エンドポイント」「チェックポイント」を1語にする。その中の「ポイントは」は
+    // 評価の前置きではない（nekoruri-writing-styleの`l2-claim-preview`のok）。
+    assert_silent(
+        &[
+            "エンドポイントは設定ファイルで指定します。",
+            "チェックポイントは毎時作ります。",
+        ],
+        "forbidden_phrase",
+        &morphology,
+    );
+    assert_fires(
+        &["ポイントは再試行の回数です。"],
+        "forbidden_phrase",
+        &morphology,
+    );
+}
