@@ -13,6 +13,7 @@ use crate::text::{
     Sentence, excerpt_around, fenced_lines, mask_html_comments, numbered_lines, protected_lines,
 };
 
+use super::morph::{TokenAt, TokenizedSentence, token_at};
 use super::{Finding, make_span};
 
 const BULLET_MARKER_PATTERN: &str = r"^\s*(?:[-*+]|[0-9]+[.)])\s+";
@@ -166,7 +167,37 @@ pub(super) fn spanned_line_finding(
     finding
 }
 
-pub(super) fn forbidden_findings(masked: &str, raw: &str) -> Vec<Finding> {
+/// 同じ文字列でも、定型の前置きではなく文の中身を担う使い方を、前後のtokenで外す。
+/// 文として切らない行（tokenが引けない箇所）は文字列の一致のまま残す。
+fn phrase_carries_content(phrase: &str, found: Option<&TokenAt<'_>>) -> bool {
+    let Some(found) = found.filter(|found| found.at_start) else {
+        return false;
+    };
+    match phrase {
+        // 「このように表記する」「このようになっている」は様態を述語へ掛けており、省くと意味が変わる。
+        // 話をまとめる「このように、」「このように様々な分野で」は読点や修飾語、名詞句が続くので残す。
+        "このように" => found.following(2).is_some_and(|next| {
+            next.pos(0) == "動詞"
+                || (next.pos(1) == "係助詞" && matches!(next.surface.as_str(), "は" | "も"))
+        }),
+        // 「一つの操作にまとめると」「この構成でまとめると」は、まとめ方を述べる動詞で、要約の前置きではない。
+        "まとめると" => found.previous().is_some_and(|previous| {
+            previous.pos(1) == "格助詞" && matches!(previous.surface.as_str(), "に" | "で")
+        }),
+        // 「包括的経済連携」「包括的及び先進的な協定」のように名詞へ直接続く「〜的」は、
+        // 制度や協定の名称の一部で、書き手の評価語ではない。
+        "包括的" | "総合的" | "多角的" => found
+            .following(0)
+            .is_some_and(|next| matches!(next.pos(0), "名詞" | "接続詞")),
+        _ => false,
+    }
+}
+
+pub(super) fn forbidden_findings(
+    masked: &str,
+    raw: &str,
+    tokenized: &[TokenizedSentence],
+) -> Vec<Finding> {
     let raw_lines = raw.split('\n').collect::<Vec<_>>();
     let mut findings = Vec::new();
     for (line_no, line) in numbered_lines(masked) {
@@ -174,6 +205,16 @@ pub(super) fn forbidden_findings(masked: &str, raw: &str) -> Vec<Finding> {
             for (byte_start, _) in line.match_indices(phrase) {
                 // 「要望をまとめるときも」の「まとめると」は、話をまとめる前置きではない。
                 if phrase.ends_with('と') && line[byte_start + phrase.len()..].starts_with('き') {
+                    continue;
+                }
+                // 「エンドポイントは」「チェックポイントは」の中の「ポイントは」は、別の語の一部。
+                if *phrase == "ポイントは"
+                    && token_at(tokenized, line_no, byte_start).is_some_and(|token| !token.at_start)
+                {
+                    continue;
+                }
+                if phrase_carries_content(phrase, token_at(tokenized, line_no, byte_start).as_ref())
+                {
                     continue;
                 }
                 if matches!(*phrase, "いかがでしたか" | "いかがでしょうか")
@@ -503,7 +544,12 @@ pub(super) fn antithesis_findings(
     vec![finding]
 }
 
-pub(super) fn english_syntax_findings(masked: &str, raw: &str, split: &[Sentence]) -> Vec<Finding> {
+pub(super) fn english_syntax_findings(
+    masked: &str,
+    raw: &str,
+    split: &[Sentence],
+    tokenized: &[TokenizedSentence],
+) -> Vec<Finding> {
     let raw_lines = raw.split('\n').collect::<Vec<_>>();
     let patterns = [
         Regex::new(r"(これ|それ|この事実|そのこと)(は|が).{0,40}(もたらす|示す|意味する|証明する|生み出す|反映する)")
@@ -515,7 +561,16 @@ pub(super) fn english_syntax_findings(masked: &str, raw: &str, split: &[Sentence
     for (line_no, line) in numbered_lines(masked) {
         let raw_line = raw_lines.get(line_no - 1).copied().unwrap_or(line);
         for pattern in &patterns {
-            for found in pattern.find_iter(line) {
+            for captures in pattern.captures_iter(line) {
+                let found = captures.get(0).expect("whole match");
+                // 「表示する」「暗示する」「提示する」の中の「示す」は別の語の一部で、述語の「示す」ではない。
+                // 述語がtokenの先頭から始まらない一致を外す。
+                let predicate = captures.get(3).expect("predicate group");
+                if token_at(tokenized, line_no, predicate.start())
+                    .is_some_and(|token| !token.at_start)
+                {
+                    continue;
+                }
                 // 「それは、〜を証明することとは別です」「これが示すのは」のように「こと」「の」で
                 // 名詞化された動詞は主節の述語ではない。説明の「のである」は述語のまま扱う。
                 let rest = &line[found.end()..];

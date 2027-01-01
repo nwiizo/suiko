@@ -70,6 +70,18 @@ with wider shapes for time swaps, swaps across merged or split sentences,
 start and end roles of times, a time lost from one of two sentences, 「半」 as
 thirty minutes, continuity and no-cost assurances as guarantees with one-to-one
 matching, and the customer-to-user change of the guarantee target.
+From yomiyasu 3.6.0 and 3.6.1 (`c39bffb`), the `term` entries of
+`suiko terms --calques` reimplement, without copying code, the conditions of
+the type 4 and type 5 `calque` checks in `scripts/yomiyasu_lint.py` (the
+single-kanji words and the multi-kanji terms, their shapes, context words,
+and exclusions). `tests/fixtures/upstream/yomiyasu-calque-terms.tsv` holds
+example sentences taken from yomiyasu's tests under its MIT license. The
+request check in `src/diff/requests.rs` reimplements the 3.6.1 conditions
+(issue #110) for question-form requests restated with the requested action
+negated, without copying code. The `inflated_role_word` rule follows the
+"role words" entry of `references/slop-catalog.md` and the `正本`, `台帳`,
+and `ゲート` entries of `scripts/yomiyasu_lint.py` (the words and their literal
+exclusions); it reads words from Sudachi morphemes and does not copy code.
 `outline --paragraphs --review` follows the coverage check of
 `skills/critical-thinking/scripts/coverage.py` in coji/natural-japanese.
 
@@ -232,6 +244,42 @@ list or execute the textlint package at runtime. The upstream license follows.
 MIT License
 
 Copyright (c) 2026 p1ass
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## nekoruri-writing-style (test examples)
+
+`tests/morphological_conditions.rs` uses two example sentences from the `oks`
+of the `l1-verbose-can` and `l2-claim-preview` rules in
+[nekoruri/nekoruri-writing-style](https://github.com/nekoruri/nekoruri-writing-style)
+v0.2.0, commit `7f3d908`, `skills/nekoruri-writing-style/scripts/rules.json`.
+The `work_trace` rule follows the classification of draft work traces in
+`references/layer2-readability.md` (chat replies, restated prompt conditions,
+undefined working labels, and draft memos), and the `hits` and `oks` examples
+of `[[word_rules]]` follow the idea of its `self-test` command. Suiko writes
+its own conditions and examples and does not bundle the upstream rule file. The upstream license follows.
+
+```text
+MIT License
+
+Copyright (c) 2026 NAKAYAMA Masahiro <aki@nekoruri.jp>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

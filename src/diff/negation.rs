@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::requests::requested_action_negated;
 use super::units::{LIGHT_VERBS, Unit, content_lemmas, similarity};
 use super::{DiffFinding, finding, join_items};
 use crate::morphology::Morpheme;
@@ -31,11 +32,17 @@ static NEGATION_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid negation prefix regex")
 });
 
-fn negation_marks(unit: &Unit) -> Vec<String> {
-    let idioms = NEGATION_IDIOMS
+/// 否定の語として数えない範囲（義務・推量などの慣用句と、問わず・欠かさずのような副詞句）。
+pub(super) fn idiom_ranges(unit: &Unit) -> Vec<std::ops::Range<usize>> {
+    NEGATION_IDIOMS
         .find_iter(&unit.text)
+        .chain(ADVERBIAL_NEGATIONS.find_iter(&unit.text))
         .map(|found| found.range())
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn negation_marks(unit: &Unit) -> Vec<String> {
+    let idioms = idiom_ranges(unit);
     let inside_idiom = |byte: usize| idioms.iter().any(|range| range.contains(&byte));
     let mut marks = Vec::new();
     for (index, token) in unit.tokens.iter().enumerate() {
@@ -73,10 +80,7 @@ fn tail_negated(unit: &Unit) -> bool {
         .text
         .rfind('、')
         .map_or(0, |index| index + '、'.len_utf8());
-    let idioms = NEGATION_IDIOMS
-        .find_iter(&unit.text)
-        .map(|found| found.range())
-        .collect::<Vec<_>>();
+    let idioms = idiom_ranges(unit);
     unit.tokens.iter().any(|token| {
         token.byte_start >= tail_start
             && !idioms.iter().any(|range| range.contains(&token.byte_start))
@@ -108,11 +112,19 @@ const AVOIDANCE_WORDS: &[&str] = &[
     "途絶える",
 ];
 
-// 打ち消しの形でも否定を述べない副詞句（むだなく、問わず）。
-static NEUTRAL_NEGATIONS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"むだなく|無駄なく|問わず|関係なく|もれなく|漏れなく|欠かさず|絶え間なく|間違いなく|余すことなく|ことなく")
-        .expect("valid neutral negation regex")
+// 打ち消しの形でも否定を述べない副詞句（むだなく、問わず、時間に関わらず、欠かさず）。
+// 動作をする向きを強めるか範囲を広げる言い方で、否定の数にも文末の述語の向きにも入れない。
+static ADVERBIAL_NEGATIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"むだなく|無駄なく|問わず|関係なく|もれなく|漏れなく|欠かさず|絶え間なく|間違いなく|余すことなく|",
+        r"(?:に|には)(?:関わらず|かかわらず|拘らず|限らず)",
+    ))
+    .expect("valid adverbial negation regex")
 });
+// 否定の向きの数（`negations_in`）では「ことなく」も数えない。否定の語の増減（`negation_marks`）
+// では数え、「削除することなく残して」のように頼む動作を打ち消した書き換えを示す。
+static NEUTRAL_NEGATIONS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"ことなく").expect("valid neutral negation regex"));
 // 否定と同じ向きを語で述べる言い方（特になし、休業します、対象外）。
 const ABSENCE_WORDS: &[&str] = &[
     "なし",
@@ -136,6 +148,7 @@ pub(super) fn negations_in(unit: &Unit, tokens: &[Morpheme]) -> usize {
     };
     let idioms = NEGATION_IDIOMS
         .find_iter(&unit.text)
+        .chain(ADVERBIAL_NEGATIONS.find_iter(&unit.text))
         .chain(NEUTRAL_NEGATIONS.find_iter(&unit.text))
         .map(|found| found.range())
         .collect::<Vec<_>>();
@@ -178,10 +191,7 @@ struct PredicatePolarity {
 }
 
 fn predicate_polarity(unit: &Unit) -> PredicatePolarity {
-    let idioms = NEGATION_IDIOMS
-        .find_iter(&unit.text)
-        .map(|found| found.range())
-        .collect::<Vec<_>>();
+    let idioms = idiom_ranges(unit);
     let mut predicate: Vec<&Morpheme> = Vec::new();
     let mut rest = unit.tokens.iter().rev().peekable();
     while let Some(token) = rest.next() {
@@ -265,10 +275,7 @@ pub(super) fn negated_lemmas(unit: &Unit, tokens: &[Morpheme]) -> Vec<String> {
 }
 
 fn negated_words_within(unit: &Unit, span: std::ops::Range<usize>) -> Vec<Option<String>> {
-    let idioms = NEGATION_IDIOMS
-        .find_iter(&unit.text)
-        .map(|found| found.range())
-        .collect::<Vec<_>>();
+    let idioms = idiom_ranges(unit);
     let mut words = Vec::new();
     for (index, token) in unit.tokens.iter().enumerate() {
         if !span.contains(&token.byte_start)
@@ -326,21 +333,8 @@ fn shared_word_negation_changed(before: &Unit, after: &Unit) -> bool {
 pub(super) fn negation_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
     let before_marks = negation_marks(before);
     let after_marks = negation_marks(after);
-    if before_marks.len() == after_marks.len() {
-        return;
-    }
-    let (before_predicate, after_predicate) =
-        (predicate_polarity(before), predicate_polarity(after));
-    let predicate_flipped = before_predicate.negated != after_predicate.negated;
-    // 「重複登録を防止する→重複して登録されないようにする」は、回避の語が否定に置き換わっただけ。
-    let avoidance_rephrased =
-        !predicate_flipped && (before_predicate.avoidance || after_predicate.avoidance);
-    let reported = if similarity(before, after) < NEGATION_SIMILARITY {
-        predicate_flipped && tail_negated(before) != tail_negated(after)
-    } else {
-        predicate_flipped || (!avoidance_rephrased && shared_word_negation_changed(before, after))
-    };
-    if !reported {
+    if before_marks.len() == after_marks.len() || !count_change_reported(before, after) {
+        request_negation_findings(before, after, findings);
         return;
     }
     findings.push(finding(
@@ -354,6 +348,38 @@ pub(super) fn negation_findings(before: &Unit, after: &Unit, findings: &mut Vec<
             after_marks.len(),
             join_items(&before_marks),
             join_items(&after_marks)
+        ),
+    ));
+}
+
+/// 否定の数が違う対で、文末の述語の向きが入れ替わったか、両方にある語の打ち消しが増減したか。
+fn count_change_reported(before: &Unit, after: &Unit) -> bool {
+    let (before_predicate, after_predicate) =
+        (predicate_polarity(before), predicate_polarity(after));
+    let predicate_flipped = before_predicate.negated != after_predicate.negated;
+    // 「重複登録を防止する→重複して登録されないようにする」は、回避の語が否定に置き換わっただけ。
+    let avoidance_rephrased =
+        !predicate_flipped && (before_predicate.avoidance || after_predicate.avoidance);
+    if similarity(before, after) < NEGATION_SIMILARITY {
+        predicate_flipped && tail_negated(before) != tail_negated(after)
+    } else {
+        predicate_flipped || (!avoidance_rephrased && shared_word_negation_changed(before, after))
+    }
+}
+
+/// 否定の数や文末の述語の向きでは見えない、頼む動作の打ち消し（削除していただけますか →
+/// 削除せずに残してください）を示す。依頼の文どうしの対だけを見る。
+fn request_negation_findings(before: &Unit, after: &Unit, findings: &mut Vec<DiffFinding>) {
+    let Some(word) = requested_action_negated(before, after) else {
+        return;
+    };
+    findings.push(finding(
+        "negation_changed",
+        "warn",
+        &[before],
+        &[after],
+        format!(
+            "片方の文が頼む動作「{word}」を、もう片方の文が「〜ずに」「〜ないで」などで打ち消しています。頼む内容が反対になっていないか確認してください。"
         ),
     ));
 }

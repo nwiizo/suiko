@@ -180,6 +180,24 @@ fn in_quote(sentence: &TokenizedSentence, start: usize, end: usize) -> bool {
         .any(|range| range.start < end && start < range.end)
 }
 
+/// 「アプリ配信プラットフォーム」「Terraform エコシステム」のように、直前の名詞が何のものかを
+/// 決めている複合語。助詞を挟まず名詞に続く場合と、長い複合語の一部として切られた場合を外す。
+fn named_by_modifier(sentence: &TokenizedSentence, start: usize) -> bool {
+    let Some(index) = sentence
+        .tokens
+        .iter()
+        .position(|token| token.byte_start <= start && start < token.byte_end)
+    else {
+        return false;
+    };
+    sentence.tokens[index].byte_start != start
+        || sentence.tokens[..index]
+            .iter()
+            .rev()
+            .find(|token| token.pos(0) != "空白")
+            .is_some_and(|previous| previous.pos(0) == "名詞")
+}
+
 fn raw_line<'a>(raw_lines: &[&'a str], sentence: &TokenizedSentence) -> &'a str {
     raw_lines
         .get(sentence.line - 1)
@@ -403,7 +421,10 @@ pub(super) fn sentence_findings(
         if let Some(found) = loanwords
             .captures_iter(body)
             .filter_map(|captures| captures.get(1))
-            .find(|found| !in_quote(sentence, found.start(), found.end()))
+            .find(|found| {
+                !in_quote(sentence, found.start(), found.end())
+                    && !named_by_modifier(sentence, found.start())
+            })
         {
             findings.push(sentence.info_finding(
                 raw_lines,

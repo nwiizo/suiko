@@ -28,6 +28,7 @@ mod relations;
 mod repetition;
 mod revision;
 mod revision_lexicon;
+mod role_words;
 mod sensory_roles;
 mod sensory_terms;
 mod sentence_endings;
@@ -35,7 +36,9 @@ mod shapes;
 mod similes;
 mod slide_comma;
 mod technical_jargon;
+mod term_calques;
 mod word_rules;
+mod work_traces;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,7 +57,10 @@ pub use patterns::{forbidden_phrase_list, hype_expression_list};
 pub use priority::{Confidence, FIRST_FIX_LIMIT, FirstFix, confidence, first_fixes};
 pub use reading_load::{analyze_reading_load, analyze_reading_load_with_thresholds};
 pub use registry::{Family, Rule, Scope, rule_of};
-pub(crate) use word_rules::{WordRule, validate_word_rules, word_rule_findings};
+pub(crate) use word_rules::{
+    WordRule, check_word_rule_examples, has_word_rule_examples, validate_word_rules,
+    word_rule_findings,
+};
 
 pub fn is_known_rule(category: &str) -> bool {
     registry::exact(category).is_some()
@@ -290,6 +296,23 @@ fn rule_sentences(raw: &str, masked: &str) -> Vec<crate::text::Sentence> {
     split
 }
 
+/// 散文の規則が読まない見出し・箇条書き・表の文。引用・コード・参考文献は除いたまま。
+fn structural_sentences(
+    raw: &str,
+    prose: &[crate::text::Sentence],
+    morphology: &Morphology,
+) -> Result<Vec<morph::TokenizedSentence>, Error> {
+    let prose_lines = prose
+        .iter()
+        .map(|sentence| sentence.line)
+        .collect::<std::collections::BTreeSet<_>>();
+    let units = crate::text::revision_sentences(raw)
+        .into_iter()
+        .filter(|sentence| !prose_lines.contains(&sentence.line))
+        .collect::<Vec<_>>();
+    morph::tokenize(&units, morphology)
+}
+
 /// 仕組みを場所にたとえた名詞と、機械の処理に当てた動きの動詞の候補（`suiko terms --calques`）。
 /// 誤検出を含む前提の一覧で、lintの指摘には含めない。lintと同じ範囲（除外範囲・コードを除く）を読む。
 pub fn calque_candidates(raw: &str, morphology: &Morphology) -> Result<Vec<Calque>, Error> {
@@ -381,7 +404,7 @@ pub fn analyze_with_thresholds(
     findings.extend(patterns::technical_surface_findings(raw, genre));
     findings.extend(patterns::duplicate_comma_findings(&masked, &raw_lines));
     findings.extend(patterns::instruction_residue_findings(&split, &raw_lines));
-    findings.extend(patterns::forbidden_findings(&masked, raw));
+    findings.extend(patterns::forbidden_findings(&masked, raw, &tokenized));
     findings.extend(patterns::translationese_findings(&masked, raw));
     findings.extend(shapes::sentence_shape_findings(&tokenized, &raw_lines));
     findings.extend(shapes::dash_findings(&masked, &raw_lines));
@@ -395,7 +418,9 @@ pub fn analyze_with_thresholds(
         critical_above,
     ));
     findings.extend(contrast::negated_contrast_findings(&tokenized, &raw_lines));
-    findings.extend(patterns::english_syntax_findings(&masked, raw, &split));
+    findings.extend(patterns::english_syntax_findings(
+        &masked, raw, &split, &tokenized,
+    ));
     findings.extend(phrasing::translationese_morph_findings(
         &tokenized, &raw_lines,
     ));
@@ -416,6 +441,16 @@ pub fn analyze_with_thresholds(
     ));
     findings.extend(sensory_terms::vague_sensory_findings(
         &tokenized, &raw_lines,
+    ));
+    // 語の役割は段落でも見出し・箇条書き・表でも同じなので、散文の規則が読まない行も読む。
+    let structural = structural_sentences(raw, &split, morphology)?;
+    findings.extend(role_words::findings(
+        tokenized.iter().chain(&structural),
+        &raw_lines,
+    ));
+    findings.extend(work_traces::findings(
+        tokenized.iter().chain(&structural),
+        &raw_lines,
     ));
     findings.extend(phrasing::copy_fragment_findings(&tokenized, &raw_lines));
     findings.extend(sensory_roles::findings(&tokenized, &raw_lines));

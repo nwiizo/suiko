@@ -52,8 +52,12 @@ pub(super) fn translationese_morph_findings(
                 sentence.tokens[index - 1].dictionary_form(),
                 "せる" | "させる"
             );
+        // 「同じことができる」「そんなことができる」の「こと」は名詞句で、動作を言い換えた形ではない。
+        let after_predicate =
+            index > 0 && matches!(sentence.tokens[index - 1].pos(0), "動詞" | "助動詞");
         if token.surface == "こと"
             && token.pos(0) == "名詞"
+            && after_predicate
             && particle.pos(0) == "助詞"
             && particle.surface == "が"
             && !causative

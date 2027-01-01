@@ -299,6 +299,11 @@ pub(super) fn parse_config(path: &Path, source: &str) -> Result<Config, Error> {
         .map_err(|source| config_error(path, source.to_string()))?;
     config.validate(path)?;
     config.compile_paths(path)?;
+    // 例文の照合には辞書が要るので、例文を書いたルールがあるときだけ読み込む。
+    if lint::has_word_rule_examples(&config.word_rules) {
+        lint::check_word_rule_examples(&config.word_rules, &Morphology::new()?)?
+            .map_err(|message| config_error(path, message))?;
+    }
     let cwd = std::env::current_dir().map_err(|e| config_error(path, e.to_string()))?;
     config.base = lexical_absolute(&cwd, path)
         .parent()

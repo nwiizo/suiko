@@ -526,17 +526,17 @@ fn print_terms_human(file: &str, report: &terms::TermsReport) {
 fn print_calques_human(file: &str, calques: &[crate::lint::Calque]) {
     println!("=== calques: {file} ===");
     println!(
-        "語の形から挙げた候補です（誤検出を含みます）。1件ずつ「この語は読み手の分野で決まった呼び名か」「この動詞だけで何が起きるかが分かるか」を確かめ、決まった呼び名でない・何が起きるか分からないものだけを直してください。\n"
+        "語の形から挙げた候補です（誤検出を含みます）。1件ずつ「この語は読み手の分野で決まった呼び名か」「この動詞だけで何が起きるかが分かるか」「その分野の人が仕様や手順書に書く呼び名か（術語の直訳）」を確かめ、決まった呼び名でない・何が起きるか分からないものだけを直してください。\n"
     );
     if calques.is_empty() {
         println!("(候補なし)");
         return;
     }
     for calque in calques {
-        let kind = if calque.kind == "place" {
-            "場所の名詞"
-        } else {
-            "動詞"
+        let kind = match calque.kind {
+            "place" => "場所の名詞",
+            "term" => "術語の直訳",
+            _ => "動詞",
         };
         println!("L{} [{kind}] {}", calque.line, calque.word);
         println!("    文: {}\n", calque.sentence);

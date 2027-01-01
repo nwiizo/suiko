@@ -26,7 +26,7 @@ pub(super) fn execute(args: FixArgs) -> Result<ExitCode, Error> {
             args.file.display()
         ))
     };
-    let metadata = fs::symlink_metadata(&args.file).map_err(&fail)?;
+    let metadata = fs::symlink_metadata(&args.file).map_err(fail)?;
     if !metadata.is_file() || (args.write && metadata.permissions().readonly()) {
         return Err(Error::InvalidArguments(
             "通常の書き込み可能なファイルを指定してください。リンクは保存対象にできません。".into(),
@@ -47,22 +47,22 @@ pub(super) fn execute(args: FixArgs) -> Result<ExitCode, Error> {
         std::io::stdout()
             .lock()
             .write_all(after.as_bytes())
-            .map_err(&fail)?;
+            .map_err(fail)?;
     } else if before != after {
         let parent = args
             .file
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(&fail)?;
-        temporary.write_all(after.as_bytes()).map_err(&fail)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(fail)?;
+        temporary.write_all(after.as_bytes()).map_err(fail)?;
         temporary
             .as_file()
             .set_permissions(metadata.permissions())
-            .map_err(&fail)?;
-        temporary.as_file().sync_all().map_err(&fail)?;
+            .map_err(fail)?;
+        temporary.as_file().sync_all().map_err(fail)?;
         // 一時ファイルの準備中に原文が変わっていれば上書きを中止する。
-        if !fs::symlink_metadata(&args.file).map_err(&fail)?.is_file()
+        if !fs::symlink_metadata(&args.file).map_err(fail)?.is_file()
             || read_source(&args.file)? != before
         {
             return Err(Error::InvalidArguments(
