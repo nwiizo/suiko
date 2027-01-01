@@ -56,7 +56,10 @@ pub use patterns::{forbidden_phrase_list, hype_expression_list};
 pub use priority::{Confidence, FIRST_FIX_LIMIT, FirstFix, confidence, first_fixes};
 pub use reading_load::{analyze_reading_load, analyze_reading_load_with_thresholds};
 pub use registry::{Family, Rule, Scope, rule_of};
-pub(crate) use word_rules::{WordRule, validate_word_rules, word_rule_findings};
+pub(crate) use word_rules::{
+    WordRule, check_word_rule_examples, has_word_rule_examples, validate_word_rules,
+    word_rule_findings,
+};
 
 pub fn is_known_rule(category: &str) -> bool {
     registry::exact(category).is_some()

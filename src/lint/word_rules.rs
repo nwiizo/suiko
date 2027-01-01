@@ -18,6 +18,12 @@ pub(crate) struct WordRule {
     #[serde(default = "default_severity")]
     severity: String,
     tokens: Vec<TokenCondition>,
+    /// このルールが当たるはずの文。設定を読むたびに、すべてに当たることを確かめる。
+    #[serde(default)]
+    hits: Vec<String>,
+    /// このルールが当たらないはずの文。設定を読むたびに、どれにも当たらないことを確かめる。
+    #[serde(default)]
+    oks: Vec<String>,
 }
 
 fn default_severity() -> String {
@@ -130,6 +136,14 @@ pub(crate) fn validate_word_rules(rules: &[WordRule]) -> Result<(), String> {
                 .validate()
                 .map_err(|error| format!("word_rules[{}]: {error}", rule.id))?;
         }
+        for (field, examples) in [("hits", &rule.hits), ("oks", &rule.oks)] {
+            if examples.iter().any(|example| example.trim().is_empty()) {
+                return Err(format!(
+                    "word_rules[{}].{field} に空の例文があります",
+                    rule.id
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -182,4 +196,38 @@ pub(crate) fn word_rule_findings(
         }
     }
     Ok(findings)
+}
+
+pub(crate) fn has_word_rule_examples(rules: &[WordRule]) -> bool {
+    rules
+        .iter()
+        .any(|rule| !rule.hits.is_empty() || !rule.oks.is_empty())
+}
+
+/// 各ルールを、書き添えた例文で確かめる。ルールを足したり直したりしたときに、
+/// 当てたい文を外す条件や、残したい文まで拾う条件を、原稿に流す前に見つけるため。
+pub(crate) fn check_word_rule_examples(
+    rules: &[WordRule],
+    morphology: &Morphology,
+) -> Result<Result<(), String>, Error> {
+    for rule in rules {
+        let rule_only = std::slice::from_ref(rule);
+        for example in &rule.hits {
+            if word_rule_findings(example, morphology, rule_only)?.is_empty() {
+                return Ok(Err(format!(
+                    "word_rules[{}].hits の例文に当たりません: 「{example}」",
+                    rule.id
+                )));
+            }
+        }
+        for example in &rule.oks {
+            if let Some(found) = word_rule_findings(example, morphology, rule_only)?.first() {
+                return Ok(Err(format!(
+                    "word_rules[{}].oks の例文に当たりました: 「{example}」の「{}」",
+                    rule.id, found.excerpt
+                )));
+            }
+        }
+    }
+    Ok(Ok(()))
 }

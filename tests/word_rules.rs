@@ -536,3 +536,57 @@ fn allowance_can_target_one_word_rule_without_suppressing_another() {
             .contains("value-typo")
     );
 }
+
+fn lint_with_rule(rule: &str) -> (bool, String, Value) {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join(".suiko.toml"),
+        format!("version = 1\n{VALUE_RULE}{rule}"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("draft.md"), "値を動かしました。\n").unwrap();
+    let output = cargo_bin_cmd!("suiko")
+        .current_dir(dir.path())
+        .args(["lint", "draft.md", "--json"])
+        .output()
+        .unwrap();
+    let report = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        report,
+    )
+}
+
+// 例文を書き添えたルールは、設定を読むたびに、当たるはずの文に当たり、当たらないはずの文に
+// 当たらないことを確かめる（nekoruri/nekoruri-writing-styleの`self-test`と同じ考え方）。
+#[test]
+fn word_rule_examples_are_checked_whenever_the_config_is_read() {
+    let (ok, stderr, report) = lint_with_rule(
+        "hits = [\"値を動かしました。\", \"設定の値を動かさない。\"]\noks = [\"机を動かしました。\", \"値を変更しました。\"]\n",
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        report["stats"]["by_category"]["custom_wording/value-change"],
+        1
+    );
+
+    for (examples, expected) in [
+        (
+            "hits = [\"値を変えました。\"]\n",
+            "word_rules[value-change].hits の例文に当たりません: 「値を変えました。」",
+        ),
+        (
+            "oks = [\"設定の値を動かす。\"]\n",
+            "word_rules[value-change].oks の例文に当たりました: 「設定の値を動かす。」の「値を動かす」",
+        ),
+        (
+            "hits = [\" \"]\n",
+            "word_rules[value-change].hits に空の例文があります",
+        ),
+    ] {
+        let (ok, stderr, _) = lint_with_rule(examples);
+        assert!(!ok, "{examples}");
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
