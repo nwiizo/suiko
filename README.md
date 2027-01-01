@@ -96,8 +96,8 @@ suiko lint minutes.md --doc-type minutes --json
 | `slides`（スライド） | tech | `bare_verb_chain`・`boilerplate_heading`・`bullet_bold_label`・`cleft_list_ending`・`high_bullet_ratio`・`te_nominal_stop`を外し、`slide_comma`を加える |
 | `essay`（エッセイ・小説） | essay | `bare_verb_chain`・`metaphor_label`・`short_object_comma`を外す。`essay_report_density`はこの種類だけで出す |
 | `promo`（紹介記事・宣伝文） | essay | `bare_verb_chain`・`evaluation_fragment_run`・`metaphor_label`・`te_nominal_stop`、絵文字の3規則、短い主題・主語・目的語の読点の3規則を外す。`copy_comma_noun`は文書に2件以上あるときだけ出す |
-| `mail`（メール・チャット） | business | 絵文字の3規則、`boilerplate_closing`、`forbidden_phrase`の「ご質問ありがとうございます」を外す |
-| `script`（台詞・脚本） | essay | `bare_verb_chain`・`evaluation_fragment_run`・`metaphor_label`・`repeated_sentence_ending`・`te_nominal_stop`、読点の3規則を外す。`dialogue_period`はこの種類だけで出す |
+| `mail`（メール・チャット） | business | 絵文字の3規則、`boilerplate_closing`、`forbidden_phrase`の「ご質問ありがとうございます」、`work_trace`のうち返事の言葉（「承知しました」）を外す。下書きのメモは残す |
+| `script`（台詞・脚本） | essay | `bare_verb_chain`・`evaluation_fragment_run`・`metaphor_label`・`repeated_sentence_ending`・`te_nominal_stop`、読点の3規則、`work_trace`のうち返事の言葉を外す。`dialogue_period`はこの種類だけで出す |
 | `article`（技術記事）、`paper`（論文・研究レポート） | tech | なし |
 | `proposal`（提案書）、`formal`（公用文・規程・契約書・仕様書） | business | なし |
 
@@ -149,6 +149,7 @@ suiko lint draft.md --json
 | `boilerplate_closing` | 全ジャンルで、本文の最後の文が「いかがでしたでしょうか」「ぜひ参考にしてみてください」等の定型句だけになっている。具体的な対象を伴う依頼や引用は除く |
 | `vague_sensory_term` | 全ジャンルで、理解・根拠・関心の程度を「解像度を（一段）上げる／が高い」「腹落ち」「肌感（覚）として／では」「温度感を揃える」等の感覚語で表している。語ごとに集約し、対応行を返す。画面・写真・数値付きの画質や触覚の話題は除く |
 | `inflated_role_word` | 全ジャンルで、参照するファイルや比較の基準を「正本」、判断や作業の記録を「台帳」、ただの確認を「ゲート」と呼んでいる。判決・契約書の正本、会計・行政・資産の台帳、搭乗・論理・品質ゲートと、かぎ括弧で語を話題にした文は除く。見出し・箇条書き・表も読み、語ごとに集約して対応行を返す（評価中）。「正本」は別の語への言い換えではなく、対象の名前と、編集・生成・食い違いの扱いを書くよう促す |
+| `work_trace` | 全ジャンルで、執筆中のやり取りにしか文脈がない記述が本文に残っている。チャットの応答（「承知しました」「以下が修正案です」、warn）、依頼の条件の復唱（「読者が中級者であることを踏まえ」、info）、下書きのメモ（行頭の`TODO:`、「【あとで図を足す】」「【要確認】」「（ここにスクリーンショットを挿入）」、warn）。見出し・箇条書き・表も読み、引用とコードは読まない。見出しや表の状態欄の「TODO」だけの語は除く（評価中） |
 | `sensory_role_mismatch` | 全ジャンルで、「雨音が窓を叩く」「温もりを見つめる」「静けさが鳴る」「温度が裾を暖める」「唸っていたその不在」「埃をかぶった光」等、感覚語と述語の組み合わせを読み直す候補。対象語・助詞・近くの述語を照合し、別の主語や節、否定、引用は除く。比喩の誤りとは判定しない |
 | `quoted_character_count_mismatch` | 全ジャンルで、「『青空』の四文字」のように、引用した文字列の字数と説明の数字が一致しない。空白を含む数え方と除く数え方の両方を認め、実際の字数を示す |
 | `quantity_predicate_mismatch` | 全ジャンルで、「速さを数える」「力を一つ抜く」「疲れを一枚ずつ映す」のように、測る量・形のない状態と、数える個数が混ざる可能性を示す。形態素・助詞・近くの動詞を照合し、別の述語・否定・禁止・引用は除く |
@@ -457,6 +458,8 @@ tokens = [
     { surface = "を", pos = "助詞" },
     { dictionary_form = "動かす", pos = "動詞" },
 ]
+hits = ["値を動かしました。", "設定の値を動かさない。"]
+oks = ["机を動かしました。", "値を変更しました。"]
 ```
 
 既存の設定へ追記する場合、`version = 1`は重ねて書きません。設定したルールは通常の`lint`で有効です。「値を動かしました」「値を動かさない」にも一致し、`category: "custom_wording/value-change"`、原文の範囲、指定したメッセージを返します。指摘は読み直し候補で、自動修正は付きません。
@@ -464,6 +467,7 @@ tokens = [
 - `surface`は表層、`dictionary_form`は活用前の基本形、`pos`はSudachiの品詞大分類です。各トークンで指定した条件をすべて満たす、隣接した形態素列に一致します。
 - 文・改行・空白・コード等の除外箇所をまたぎません。文字列の部分一致や正規表現は使わず、外部プリセットの辞書ファイルは直接読み込みません。
 - `id`は英小文字・数字・ハイフン・アンダースコアで一意に付けます。`message`と1件以上の`tokens`は必須で、空の条件や未知のキー・品詞はエラーです。
+- `hits`と`oks`は省略できる例文です。`hits`は当たるはずの文、`oks`は当たらないはずの文を書きます。設定を読むたびに（`lint`・`compare`・`check`）すべての例文を照らし、`hits`に当たらない文か`oks`に当たる文があれば、ルールのIDと例文を示して終了コード1で止まります。ルールを足したり条件を直したりしたときに、当てたい文を外す条件や、残したい文まで拾う条件を、原稿に流す前に見つけるためのものです。例文が1件もなければ辞書を追加で読み込みません。
 - `severity`は`info`（省略時）、`warn`、`critical`から選べます。`--fail-on`、`allow`、`disabled_rules = ["custom_wording"]`にも対応します。個別ルールを止める場合はその定義を取り除きます。
 - `allow`には`category = "custom_wording"`を指定します。`rule_id = "value-change"`も加えると、そのルールだけを個別許可できます。IDを省略すると、指定の抜粋に一致したすべての独自ルールが許可されます。
 - 結果の`category`は`custom_wording/<id>`です。件数の集計、前回比較、GitHub注釈、SARIFもID別に扱い、同じ抜粋に一致した別ルールを混同しません。ルールを変更して比較する場合は、その変更も結果に含まれます。

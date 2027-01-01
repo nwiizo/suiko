@@ -270,7 +270,11 @@ SOFTWARE.
 of the `l1-verbose-can` and `l2-claim-preview` rules in
 [nekoruri/nekoruri-writing-style](https://github.com/nekoruri/nekoruri-writing-style)
 v0.2.0, commit `7f3d908`, `skills/nekoruri-writing-style/scripts/rules.json`.
-Suiko does not bundle the upstream rule file. The upstream license follows.
+The `work_trace` rule follows the classification of draft work traces in
+`references/layer2-readability.md` (chat replies, restated prompt conditions,
+undefined working labels, and draft memos), and the `hits` and `oks` examples
+of `[[word_rules]]` follow the idea of its `self-test` command. Suiko writes
+its own conditions and examples and does not bundle the upstream rule file. The upstream license follows.
 
 ```text
 MIT License

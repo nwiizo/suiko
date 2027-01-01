@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Finding, LintReport, hollow, is_experimental_rule, slide_comma};
+use super::{Finding, LintReport, hollow, is_experimental_rule, slide_comma, work_traces};
 
 /// 文書の種類の値、名前、`--genre`を省いたときに使う閾値のジャンル。
 pub const DOC_TYPES: &[(&str, &str, &str)] = &[
@@ -69,7 +69,7 @@ fn skipped_rules(doc_type: &str) -> Vec<&'static str> {
         // 返信・結びの決まり文句は、メールでは相手への挨拶として普通の形（`mail_reply_phrase`）。
         "mail" => [
             &EMOJI_RULES[..],
-            &["boilerplate_closing", "forbidden_phrase"],
+            &["boilerplate_closing", "forbidden_phrase", "work_trace"],
         ]
         .concat(),
         "script" => vec![
@@ -77,6 +77,7 @@ fn skipped_rules(doc_type: &str) -> Vec<&'static str> {
             "evaluation_fragment_run",
             "metaphor_label",
             "repeated_sentence_ending",
+            "work_trace",
         ],
         _ => Vec::new(),
     }
@@ -156,10 +157,15 @@ pub fn apply_doc_type(report: &mut LintReport, raw: &str, doc_type: &str) {
         .map(|rule| ((*rule).to_owned(), 0))
         .collect::<BTreeMap<_, _>>();
     kept.retain(|finding| {
+        // 作業の痕跡のうち、メールと台詞で外すのは相手への返事だけで、下書きのメモは残す。
         let skip = rules.contains(&finding.category.as_str())
-            && (!partial
-                || EMOJI_RULES.contains(&finding.category.as_str())
-                || mail_reply_phrase(finding, &raw_lines));
+            && if finding.category == "work_trace" {
+                work_traces::is_reply(finding)
+            } else {
+                !partial
+                    || EMOJI_RULES.contains(&finding.category.as_str())
+                    || mail_reply_phrase(finding, &raw_lines)
+            };
         if skip {
             *skipped.entry(finding.category.clone()).or_default() += 1;
         }

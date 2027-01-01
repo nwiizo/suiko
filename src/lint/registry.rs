@@ -182,6 +182,8 @@ const RULES: &[Rule] = &[
     rule("vague_sensory_term", Wording, High, Span),
     // 正本・台帳・ゲートの役割を書き手に確かめる。評価コーパスに当たる文がなく、精度を測れていない。
     rule("inflated_role_word", Wording, Low, Span).evaluating(),
+    // チャットの応答・依頼の復唱・下書きのメモ。評価コーパスに当たる文がなく、精度を測れていない。
+    rule("work_trace", Wording, Low, Span).evaluating(),
     // v0.4.3で追加（docs/rule-families.mdのW2〜W4）。
     // 人間95文書の34文書に付く（suiko-eval/eval/competitive-review-2026-11-15.md）。
     rule("repeated_sentence_ending", Pattern, Low, Span),

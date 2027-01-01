@@ -38,6 +38,7 @@ mod slide_comma;
 mod technical_jargon;
 mod term_calques;
 mod word_rules;
+mod work_traces;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -444,6 +445,10 @@ pub fn analyze_with_thresholds(
     // 語の役割は段落でも見出し・箇条書き・表でも同じなので、散文の規則が読まない行も読む。
     let structural = structural_sentences(raw, &split, morphology)?;
     findings.extend(role_words::findings(
+        tokenized.iter().chain(&structural),
+        &raw_lines,
+    ));
+    findings.extend(work_traces::findings(
         tokenized.iter().chain(&structural),
         &raw_lines,
     ));
